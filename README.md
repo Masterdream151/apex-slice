@@ -6,7 +6,7 @@ A 3D printing slicer that runs entirely in the browser. React, TypeScript, Tailw
 
 ## Run it
 
-The site is at **https://masterdream151.github.io/apex-slice/**. Its finished files are on the `gh-pages` branch; the `index.html` there also works when saved and opened with a double-click, without internet.
+The site is at **https://apexslice.com/**. Its finished files are on the `gh-pages` branch; the `index.html` there also works when saved and opened with a double-click, without internet.
 
 To change the code (Node 20.19 or newer):
 
