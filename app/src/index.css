@@ -13,7 +13,7 @@
   --color-ink: #ededf2;
   --color-dim: #a6a6b2;
   --color-faint: #7c7c89;
-  /* the three toolpath neons, each with one job: select / slice / export */
+  /* cyan is the one interface color; orange belongs to Slice; green only marks success and the Y axis */
   --color-cyan: #22e6ff;
   --color-orange: #ff9f2e;
   --color-green: #39ff88;

@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Download, FileInput, FolderOpen, Home, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { Check, ChevronDown, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
 import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { addSample, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
@@ -13,12 +13,9 @@ import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
 import { PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
 import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
+import { Logo } from './Logo';
 import { Sidebar } from './Sidebar';
-
-/** A summit built from layers. */
-const Logo = () => (
-  <svg width="26" height="24" viewBox="0 0 26 24" aria-hidden><g strokeWidth="3.4" strokeLinecap="round"><path d="M12 3h2" stroke="#22e6ff" /><path d="M9 9h8" stroke="#22e6ff" /><path d="M6 15h14" stroke="#ff9f2e" /><path d="M3 21h20" stroke="#39ff88" /></g></svg>
-);
+import { isNew, Welcome } from './Welcome';
 
 function useSize(): { phone: boolean; wide: boolean } {
   const read = () => ({ phone: window.innerWidth < 720, wide: window.innerWidth >= 1024 });
@@ -35,6 +32,14 @@ export function App() {
   const [over, setOver] = useState(false);
   const coarse = matchMedia('(pointer: coarse)').matches;
   const any = useRef<HTMLInputElement>(null), open = (): void => picker.current?.click(), openAny = (): void => any.current?.click();
+  const [intro, setIntro] = useState<'first' | 'about' | null>(() => (isNew() ? 'first' : null)), fromIntro = useRef(false);
+  /** A model picked in the introduction takes the place of the untouched sample boat. */
+  const take = (files: Iterable<File>): void => {
+    const s = get();
+    if (fromIntro.current && s.objects.length === 1 && s.objects[0].sample === 'benchy' && !s.past.length) set({ objects: [], selected: [] });
+    fromIntro.current = false; setIntro(null);
+    void importFiles(files);
+  };
   useShortcuts(stage);
 
   useEffect(() => { // files may be dropped anywhere
@@ -43,14 +48,14 @@ export function App() {
     const enter = (e: DragEvent): void => { if (has(e)) { depth++; setOver(true); e.preventDefault(); } };
     const leave = (e: DragEvent): void => { if (has(e) && --depth <= 0) { depth = 0; setOver(false); } };
     const overr = (e: DragEvent): void => { if (has(e)) e.preventDefault(); };
-    const drop = (e: DragEvent): void => { if (!has(e)) return; e.preventDefault(); depth = 0; setOver(false); void importFiles(Array.from(e.dataTransfer!.files)); };
+    const drop = (e: DragEvent): void => { if (!has(e)) return; e.preventDefault(); depth = 0; setOver(false); setIntro(null); void importFiles(Array.from(e.dataTransfer!.files)); };
     window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave); window.addEventListener('dragover', overr); window.addEventListener('drop', drop);
     return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave); window.removeEventListener('dragover', overr); window.removeEventListener('drop', drop); };
   }, []);
 
   return (
     <div className="flex h-full flex-col pt-[env(safe-area-inset-top)]">
-      <TopBar phone={phone} open={open} openAny={openAny} />
+      <TopBar phone={phone} open={open} openAny={openAny} about={() => setIntro('about')} />
       <div className="relative flex min-h-0 flex-1">
         <main className="relative min-w-0 flex-1 overflow-hidden">
           <Viewport stage={stage} phone={phone} />
@@ -67,8 +72,9 @@ export function App() {
           </>
         )}
       </div>
-      <input ref={picker} type="file" multiple hidden aria-label="Import 3D files" accept={coarse ? undefined : '.stl,.3mf'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
+      <input ref={picker} type="file" multiple hidden aria-label="Import 3D files" accept={coarse ? undefined : '.stl,.3mf'} onChange={(e) => { if (e.target.files) take(Array.from(e.target.files)); e.target.value = ''; }} />
       <input ref={any} type="file" multiple hidden aria-label="Open a file" accept={coarse ? undefined : '.stl,.3mf,.obj,.gcode,.gco,.json,.ttf,.otf,.zip'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
+      {intro && <Welcome first={intro === 'first'} close={() => setIntro(null)} pick={() => { fromIntro.current = intro === 'first'; open(); }} />}
       <span className="sr-only" aria-live="polite">{mode === 'preview' ? 'Preview' : 'Prepare'} view</span>
     </div>
   );
@@ -78,11 +84,11 @@ export function App() {
 /* Top bar                                                              */
 /* ------------------------------------------------------------------ */
 
-function TopBar({ phone, open, openAny }: { phone: boolean; open: () => void; openAny: () => void }) {
+function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => void; openAny: () => void; about: () => void }) {
   const drop = useApp((s) => s.autoDrop), full = useApp((s) => s.objects.length > 0), busy = useApp((s) => !!s.busy);
   const mode = useApp((s) => s.mode), result = useApp((s) => s.result), printer = useApp((s) => s.printer), sidebar = useApp((s) => s.sidebar);
   return (
-    <header className="z-20 flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+    <header className="z-20 flex h-[52px] shrink-0 items-center gap-2 max-[389px]:gap-0 border-b border-line bg-panel px-3 max-[389px]:px-2">
       <span className="flex items-center gap-2.5">{!phone && <Logo />}{!phone && <h1 className="text-[19px] font-semibold tracking-[-0.01em]">ApexSlice</h1>}</span>
       <div className={cx('flex items-center gap-1.5', !phone && 'ml-3')}>
         <span className="flex">
@@ -109,12 +115,13 @@ function TopBar({ phone, open, openAny }: { phone: boolean; open: () => void; op
           )}
         </Menu>
         {!phone && <Menu width={256} trigger={(o, t) => <Button onClick={t} className={o ? '!border-line2' : ''} title="Save the shapes on the plate"><Save size={16} />Save</Button>}>{(close) => <SaveItems close={close} />}</Menu>}
-        <Button tone="green" disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} />{phone ? 'STL' : 'Export STL'}</Button>
+        <Button disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} />{phone ? 'STL' : 'Export STL'}</Button>
       </div>
       <span className="flex-1" />
       {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
       <span className="flex-1" />
       <button type="button" title="Change printer" onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 max-w-[260px] truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
+      <IconButton icon={<Info size={18} />} label="About ApexSlice" onClick={about} />
       {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
       {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
       {phone ? <IconButton icon={<SlidersHorizontal size={19} />} label="Settings" on={sidebar} onClick={() => set({ sidebar: !sidebar })} />
@@ -237,7 +244,7 @@ function BottomBar({ phone }: { phone: boolean }) {
   );
   const main = !preview || s.stale
     ? <Button tone="orange" disabled={!s.objects.length || !!s.busy} onClick={slice} className="!h-10 !px-5 text-[16px] pointer-coarse:!h-12">{preview ? 'Slice again' : 'Slice plate'}</Button> : null;
-  const save = preview && !s.stale ? <Button tone="green" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
+  const save = preview && !s.stale ? <Button tone="cyan" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
   if (preview) return (
     <div className="card pointer-events-auto shrink-0 p-2">
       <div className="flex items-center gap-2"><Timeline />{!phone && (main ?? save)}</div>
@@ -314,7 +321,7 @@ function Toasts({ phone }: { phone: boolean }) {
     <div className={cx('pointer-events-none absolute left-1/2 z-50 flex w-[min(440px,calc(100%-24px))] -translate-x-1/2 flex-col gap-2', phone ? 'top-3' : 'bottom-28')} role="status">
       {list.map((t) => (
         <div key={t.id} className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line2 bg-raise px-3 py-2.5 shadow-xl shadow-black/50">
-          <span aria-hidden className="mt-[5px] size-2 shrink-0 rounded-full" style={{ background: { info: '#22e6ff', good: '#39ff88', warn: '#ff9f2e', bad: '#ff5a67' }[t.kind] }} />
+          <span aria-hidden className="mt-[5px] size-2 shrink-0 rounded-full" style={{ background: { info: '#22e6ff', good: '#39ff88', warn: '#ffd257', bad: '#ff5a67' }[t.kind] }} />
           <p className="min-w-0 flex-1 leading-snug">{t.text}</p>
           <button type="button" aria-label="Dismiss" onClick={() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }))} className="text-faint hover:text-ink"><X size={15} /></button>
         </div>

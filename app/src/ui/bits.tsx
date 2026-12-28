@@ -23,11 +23,11 @@ export function IconButton({ icon, label, on, onClick, disabled, danger, classNa
 }
 
 export function Button({ children, onClick, tone = 'plain', disabled, className, title }: {
-  children: ReactNode; onClick?: () => void; tone?: 'plain' | 'cyan' | 'orange' | 'green' | 'ghost'; disabled?: boolean; className?: string; title?: string;
+  children: ReactNode; onClick?: () => void; tone?: 'plain' | 'cyan' | 'orange' | 'ghost'; disabled?: boolean; className?: string; title?: string;
 }) {
   const t = {
     plain: 'bg-raise border border-line hover:border-line2 text-ink', ghost: 'text-dim hover:text-ink hover:bg-raise',
-    cyan: 'bg-cyan text-coal font-semibold hover:brightness-110', orange: 'bg-orange text-coal font-semibold hover:brightness-110', green: 'bg-green text-coal font-semibold hover:brightness-110',
+    cyan: 'bg-cyan text-coal font-semibold hover:brightness-110', orange: 'bg-orange text-coal font-semibold hover:brightness-110',
   }[tone];
   return <button type="button" title={title} disabled={disabled} onClick={onClick} className={cx('inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 whitespace-nowrap transition pointer-coarse:h-11 disabled:opacity-40', t, className)}>{children}</button>;
 }
