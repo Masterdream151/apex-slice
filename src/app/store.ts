@@ -1,0 +1,307 @@
+/** Application state (zustand). Holds plain data only; meshes and G-code bytes are referenced, never cloned. */
+import * as THREE from 'three';
+import { create } from 'zustand';
+import { FEATURES } from '../engine/features';
+import type { LayerEvent } from '../engine/generate';
+import type { Preview } from '../engine/parse';
+import type { SliceReport } from '../engine/pipeline';
+import { Filament, FILAMENTS, mergePrinter, mergeProfile, Printer, PRINTERS, Process, PROCESSES, SLOT_COLORS } from '../engine/settings';
+import type { TextConfig } from '../geometry/textBuilder';
+import { bounds, geos, prune } from './geometry';
+
+export interface ScenePart {
+  id: string; name: string;
+  /** key into the geometry registry */
+  geo: string;
+  slot: number;
+  /** per-triangle filament override; replaced (never mutated) on every stroke so undo stays cheap */
+  paint?: Uint8Array;
+  /** edge cuts the brush made to refine the mesh, replayed by paint.ts */
+  cuts?: Uint32Array;
+  /** id of the text this part was made from */
+  text?: string;
+  /** the part before text was cut into it; `with` = the paint it had right after, to notice later changes */
+  bare?: Bare;
+}
+export interface Bare { geo: string; paint?: Uint8Array; cuts?: Uint32Array; with?: Uint8Array }
+export interface SceneObject {
+  id: string; name: string; parts: ScenePart[];
+  pos: [number, number, number];
+  quat: [number, number, number, number];
+  /** negative components mirror */
+  scale: [number, number, number];
+  /** built-in sample this came from, for session restore */
+  sample?: string;
+  /** texts on this object that can still be edited */
+  texts?: TextConfig[];
+}
+/** The text being typed right now. */
+export interface TextEdit {
+  obj: string; c: TextConfig;
+  /** just placed, or typed over old lettering that was wiped off */
+  from: 'edit' | 'new' | 'replace';
+  info: { stroke: number; islands: boolean; missing: string[]; tooDeep: boolean; error?: string } | null;
+}
+export interface Result {
+  gcode: Uint8Array; preview: Preview; report: SliceReport | null;
+  name: string;
+  printer: Printer; filaments: Filament[]; process: Process | null;
+}
+export type Mode = 'prepare' | 'preview';
+export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text';
+export type FaceMode = 'pull' | 'move' | 'tilt' | 'size';
+/** What the push/pull panel needs to know about the selected face. All lengths in mm. */
+export interface FaceInfo {
+  round: boolean;
+  /** diameter of a round wall, and whether it is a hole */
+  dia?: number; hole?: boolean;
+  /** distance to the opposite side */
+  thick?: number;
+  /** room to move in (negative) and out; missing = no limit */
+  min?: number; max?: number;
+  /** the sides do not stand square on the face, so "straight" and "sloped" differ */
+  sloped: boolean;
+  /** engravings, pockets or bosses sit on the face */
+  details: boolean;
+  /** width and height of the face in its own plane */
+  size: [number, number];
+}
+/** Lengthen and Cut share one plane. Positions are measured along its arrow from the near end of the object. */
+export type PlaneAxis = 'x' | 'y' | 'z' | 'face';
+export interface PlaneInfo { at: number; length: number; /** lean away from the chosen direction, degrees */ lean: [number, number] }
+export interface CutOptions { keep: 'both' | 'far' | 'near'; /** stand every piece on its cut face */ stand: boolean; pins: boolean; count: number; dia: number; /** pin hole is wider by this much */ gap: number }
+export type Shape = 'screw' | 'circle' | 'rect' | 'hex' | 'slot' | 'picture';
+/** Settings of the Detail tool: a shape, and what it does to the surface it is put on. */
+export interface Detail {
+  shape: Shape;
+  dia: number; w: number; h: number; r: number; flats: number;
+  screw: import('./outline').ScrewSize; head: import('./outline').ScrewHead;
+  /** outlines traced from a picture, 100 mm wide, and the width wanted */
+  art: { name: string; loops: [number, number][][]; ratio: number } | null; wide: number;
+  act: 'raise' | 'cut' | 'inlay'; height: number; depth: number; through: boolean; slot: number | null;
+  turn: number;
+}
+/** Where the shape is, measured from the middle of the face it lies on. */
+export interface DetailInfo { x: number; y: number; round: boolean; thick: number | null }
+export type ColorBy = 'feature' | 'layertime' | 'speed' | 'flow' | 'width' | 'fan' | 'tool';
+export interface Toast { id: number; kind: 'info' | 'good' | 'warn' | 'bad'; text: string }
+
+export interface Snap { objects: SceneObject[]; selected: string[] }
+export interface State {
+  objects: SceneObject[];
+  selected: string[];
+  past: Snap[]; future: Snap[];
+
+  printer: Printer; filaments: Filament[]; process: Process;
+  myPrinters: Printer[]; myFilaments: Filament[]; myProcesses: Process[];
+
+  mode: Mode; tool: Tool;
+  /** right sidebar open (desktop) / settings sheet open (phone) */
+  sidebar: boolean;
+  tab: 'process' | 'filament' | 'printer';
+  slotTab: number;
+  basic: boolean;
+  snap: boolean; autoDrop: boolean; uniform: boolean;
+  showOverhangs: boolean;
+  clearance: number;
+  brush: { slot: number; kind: 'fill' | 'brush'; radius: number; angle: number };
+
+  /** push/pull tool: how to move the face, how curved surfaces are grouped, and the current pick */
+  face: { mode: FaceMode; keep: boolean; carry: boolean; bend: number; info: FaceInfo | null };
+  plane: { axis: PlaneAxis; tilt: boolean; info: PlaneInfo | null };
+  /** edge tool; `corners` = follow the outline of a face around its corners */
+  edge: { kind: 'round' | 'bevel'; size: number; corners: boolean; info: { count: number; max: number } | null };
+  cut: CutOptions;
+  detail: Detail; placed: DetailInfo | null;
+  /** text tool: add or edit, or wipe old lettering and write anew */
+  textKind: 'add' | 'replace'; text: TextEdit | null;
+  /** label of a running modelling step; null = nothing is running */
+  busy: string | null;
+
+  /** pauses and filament changes by height */
+  events: LayerEvent[];
+
+  job: { stage: string; f: number } | null;
+  result: Result | null;
+  /** plate or settings changed since the last slice */
+  stale: boolean;
+
+  lo: number; hi: number;
+  /** moves shown in the top layer, fractional while playing */
+  cursor: number;
+  playing: boolean; rate: number;
+  colorBy: ColorBy;
+  /** bit set = feature hidden */
+  hidden: number;
+  dim: boolean; showSeams: boolean; showRetracts: boolean; showCode: boolean; ghost: boolean;
+
+  toasts: Toast[];
+}
+export const HIDE_DEFAULT = (1 << 15) | (1 << 16); // travel and wipe
+
+/** Null where storage is missing or blocked; in a sandboxed frame even reading the name throws. */
+const store = (() => { try { localStorage.getItem('x'); return localStorage; } catch { return null; } })();
+const KEY = 'apexslice.v1';
+interface Saved { printer?: unknown; filaments?: unknown[]; process?: unknown; myPrinters?: unknown[]; myFilaments?: unknown[]; myProcesses?: unknown[]; basic?: boolean; clearance?: number; events?: unknown[] }
+export function defaults(): Pick<State, 'printer' | 'filaments' | 'process'> {
+  return { printer: PRINTERS[0], filaments: SLOT_COLORS.slice(0, 4).map((color, i) => ({ ...FILAMENTS[0], color, name: i ? FILAMENTS[0].name : FILAMENTS[0].name })), process: PROCESSES[0] };
+}
+export function restore(d: Saved | null | undefined): Partial<State> {
+  if (!d) return {};
+  const b = defaults(), list = <T extends object>(a: unknown[] | undefined, base: T): T[] => (Array.isArray(a) ? a.map((x) => mergeProfile(base, x)) : []);
+  return {
+    printer: d.printer ? mergePrinter(d.printer) : b.printer, process: mergeProfile(b.process, d.process),
+    filaments: Array.isArray(d.filaments) && d.filaments.length ? d.filaments.map((f, i) => mergeProfile(b.filaments[i % 4], f)) : b.filaments,
+    myPrinters: Array.isArray(d.myPrinters) ? d.myPrinters.map(mergePrinter) : [], myFilaments: list(d.myFilaments, FILAMENTS[0]), myProcesses: list(d.myProcesses, PROCESSES[0]),
+    basic: d.basic ?? true, clearance: d.clearance ?? 6,
+    events: (Array.isArray(d.events) ? d.events : []).filter((e): e is LayerEvent => !!e && typeof e === 'object' && Number.isFinite((e as LayerEvent).z) && ['pause', 'swap'].includes((e as LayerEvent).kind)),
+  };
+}
+export const persistable = (s: State): Saved => ({ printer: s.printer, filaments: s.filaments, process: s.process, myPrinters: s.myPrinters, myFilaments: s.myFilaments, myProcesses: s.myProcesses, basic: s.basic, clearance: s.clearance, events: s.events });
+function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.getItem(KEY) ?? 'null')); } catch { return {}; } }
+
+export const useApp = create<State>()(() => ({
+  objects: [], selected: [], past: [], future: [],
+  ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
+  mode: 'prepare', tool: 'move', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
+  snap: true, autoDrop: true, uniform: true, showOverhangs: false, clearance: 6,
+  brush: { slot: 1, kind: 'fill', radius: 3, angle: 25 },
+  face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
+  edge: { kind: 'round', size: 2, corners: false, info: null },
+  plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, count: 2, dia: 5, gap: 0.2 },
+  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, textKind: 'add', text: null,
+  events: [], job: null, result: null, stale: false,
+  lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
+  dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,
+  toasts: [],
+  ...readSaved(),
+}));
+export const get = useApp.getState;
+export const set = useApp.setState;
+
+// Remember settings between visits (this browser only).
+let saveTimer = 0;
+useApp.subscribe((s, p) => {
+  if (s.printer === p.printer && s.filaments === p.filaments && s.process === p.process && s.myPrinters === p.myPrinters && s.myFilaments === p.myFilaments && s.myProcesses === p.myProcesses && s.basic === p.basic && s.clearance === p.clearance && s.events === p.events) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => { try { store?.setItem(KEY, JSON.stringify(persistable(get()))); } catch { /* storage full or blocked */ } }, 400);
+});
+
+/* ------------------------------------------------------------------ */
+/* Toasts                                                               */
+/* ------------------------------------------------------------------ */
+let tid = 0;
+export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5200): void {
+  const id = ++tid;
+  set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text }] }));
+  setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ms);
+}
+
+/* ------------------------------------------------------------------ */
+/* Scene editing                                                        */
+/* ------------------------------------------------------------------ */
+
+export const matrixOf = (o: Pick<SceneObject, 'pos' | 'quat' | 'scale'>): THREE.Matrix4 =>
+  new THREE.Matrix4().compose(new THREE.Vector3(...o.pos), new THREE.Quaternion(...o.quat), new THREE.Vector3(...o.scale));
+const boxCache = new WeakMap<SceneObject, THREE.Box3>();
+export function boxOfObject(o: SceneObject): THREE.Box3 {
+  let b = boxCache.get(o);
+  if (!b) boxCache.set(o, (b = bounds(o.parts.map((p) => p.geo), matrixOf(o))));
+  return b;
+}
+/** Rest the object on the plate. */
+export function dropped(o: SceneObject): SceneObject {
+  const z = boxOfObject(o).min.z;
+  if (Math.abs(z) < 1e-6) return o;
+  return { ...o, pos: [o.pos[0], o.pos[1], o.pos[2] - z] };
+}
+export function isOutside(o: SceneObject, p: Printer): boolean {
+  const b = boxOfObject(o), e = 0.01;
+  return b.min.x < -e || b.min.y < -e || b.max.x > p.bedX + e || b.max.y > p.bedY + e || b.max.z > p.bedZ + e;
+}
+
+/** Every mesh a list of objects needs, shown or not. */
+export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => (p.bare ? [p.geo, p.bare.geo] : [p.geo])));
+/** Set by the text editor: `settle` ends typing and books it as one undo step, `cancel` puts everything back, `finish` waits for the last letter first. */
+export const typing: { /** objects whose meshes are still needed */ hold?: () => SceneObject[]; settle?: () => void; cancel?: () => void; finish?: () => Promise<void> } = {};
+/** Show a step in between without an undo entry; `from` is what undo will return to. */
+export function showLive(objects: SceneObject[], from: SceneObject[]): void {
+  const s = get();
+  set({ objects, stale: true });
+  queueMicrotask(() => prune(new Set(geosOf([...get().objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...from, ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)]))));
+}
+/** Book what is on the plate now as one step after `from`. */
+export function book(from: Snap): void { set((s) => ({ past: remembered([...s.past.slice(-60), from], s.objects), future: [], stale: true })); }
+
+/** Commit a scene change with undo. */
+export function edit(objects: SceneObject[], selected = get().selected): void {
+  typing.settle?.();
+  const s = get();
+  set({
+    objects, selected: selected.filter((id) => objects.some((o) => o.id === id)),
+    past: remembered([...s.past.slice(-60), { objects: s.objects, selected: s.selected }], objects), future: [], stale: true,
+    ...(objects.length || !s.events.length ? {} : { events: [] }), // stops belong to what stood on the plate
+  });
+}
+/** Undo steps to keep: as many as fit in 8 million triangles (3 on phones) besides those on the plate. Meshes nobody needs any more are let go. */
+function remembered(past: Snap[], objects: SceneObject[]): Snap[] {
+  const used = geosOf, live = new Set(used(objects)), asleep = new Set<string>();
+  let room = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches ? 3e6 : 8e6, from = past.length;
+  while (from > 0) {
+    const more = used(past[from - 1].objects).filter((id) => !live.has(id) && !asleep.has(id)), cost = [...new Set(more)].reduce((a, id) => a + (geos.get(id)?.tris ?? 0), 0);
+    if (cost > room && from < past.length) break;
+    room -= cost; more.forEach((id) => asleep.add(id)); from--;
+  }
+  // The scene still draws the old meshes until it has taken over the new list.
+  queueMicrotask(() => prune(new Set([...live, ...geosOf(typing.hold?.() ?? [])]), asleep));
+  return past.slice(from);
+}
+export function editSelected(f: (o: SceneObject) => SceneObject): void {
+  const s = get(), sel = new Set(s.selected);
+  if (!sel.size) return;
+  edit(s.objects.map((o) => (sel.has(o.id) ? f(o) : o)));
+}
+/** Apply a transform change and keep the object on the plate if auto-drop is on. */
+export const transformSelected = (f: (o: SceneObject) => SceneObject): void => editSelected((o) => { const q = f(o); return get().autoDrop ? dropped(q) : q; });
+export function undo(): void {
+  if (typing.cancel) { typing.cancel(); return; }
+  const { past, future, objects, selected } = get(), p = past[past.length - 1];
+  if (p) set({ ...p, past: past.slice(0, -1), future: [{ objects, selected }, ...future], stale: true });
+}
+export function redo(): void {
+  if (typing.cancel) return;
+  const { past, future, objects, selected } = get(), f = future[0];
+  if (f) set({ ...f, future: future.slice(1), past: [...past, { objects, selected }], stale: true });
+}
+export const patchProcess = (d: Partial<Process>): void => set((s) => ({ process: { ...s.process, ...d }, stale: true }));
+export const patchPrinter = (d: Partial<Printer>): void => set((s) => ({ printer: { ...s.printer, ...d }, stale: true }));
+export const patchFilament = (i: number, d: Partial<Filament>): void => set((s) => ({ filaments: s.filaments.map((f, k) => (k === i ? { ...f, ...d } : f)), stale: true }));
+
+export const addEvent = (e: Omit<LayerEvent, 'id'>): void => set((s) => ({ events: [...s.events.filter((q) => Math.abs(q.z - e.z) > 0.01 || q.kind !== e.kind), { ...e, id: `${Date.now().toString(36)}${s.events.length}` }].sort((a, b) => a.z - b.z), stale: true }));
+export const removeEvent = (id: string): void => set((s) => ({ events: s.events.filter((e) => e.id !== id), stale: true }));
+
+/** Number of filament slots in use follows the printer. */
+export function fitSlots(): void {
+  const { filaments, printer } = get(), n = Math.max(1, printer.slots);
+  if (filaments.length === n) return;
+  set({ filaments: Array.from({ length: n }, (_, i) => filaments[i] ?? { ...FILAMENTS[0], color: SLOT_COLORS[i % SLOT_COLORS.length] }), slotTab: Math.min(get().slotTab, n - 1) });
+}
+
+/* ------------------------------------------------------------------ */
+/* Preview position                                                     */
+/* ------------------------------------------------------------------ */
+export const movesIn = (p: Preview, layer: number): number => p.layerStart[layer + 1] - p.layerStart[layer];
+export function setLayers(lo: number, hi: number): void {
+  const p = get().result?.preview;
+  if (!p) return;
+  const max = p.layerZ.length - 1;
+  hi = Math.max(0, Math.min(max, Math.round(hi))); lo = Math.max(0, Math.min(hi, Math.round(lo)));
+  set({ lo, hi, cursor: movesIn(p, hi), playing: false });
+}
+export function setCursor(c: number): void {
+  const { result, hi } = get();
+  if (result) set({ cursor: Math.max(0, Math.min(movesIn(result.preview, hi), c)), playing: false });
+}
+/** Index of the last visible move in the whole file. */
+export const globalMove = (s: State): number => (s.result ? s.result.preview.layerStart[s.hi] + Math.ceil(s.cursor) - 1 : -1);
+export { FEATURES, geos };

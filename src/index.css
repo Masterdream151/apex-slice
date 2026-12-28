@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "@fontsource/barlow/latin-400.css";
+@import "@fontsource/barlow/latin-500.css";
+@import "@fontsource/barlow/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+
+@theme {
+  --color-coal: #141416;
+  --color-panel: #19191c;
+  --color-raise: #222226;
+  --color-line: #2a2a2e;
+  --color-line2: #3c3c43;
+  --color-ink: #ededf2;
+  --color-dim: #a6a6b2;
+  --color-faint: #7c7c89;
+  /* the three toolpath neons, each with one job: select / slice / export */
+  --color-cyan: #22e6ff;
+  --color-orange: #ff9f2e;
+  --color-green: #39ff88;
+  --color-red: #ff5a67;
+  --font-sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+@layer base {
+:root { color-scheme: dark; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0; background: var(--color-coal); color: var(--color-ink);
+  font: 400 14px/1.4 var(--font-sans); font-feature-settings: "tnum"; overflow: hidden;
+  -webkit-font-smoothing: antialiased; overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
+}
+button, input, select, textarea { font: inherit; color: inherit; font-feature-settings: "tnum"; }
+button { cursor: pointer; user-select: none; -webkit-user-select: none; }
+button:disabled { cursor: default; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--color-cyan); outline-offset: 1px; }
+
+/* number fields: no browser spinners, they steal space in narrow columns */
+input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+select { appearance: none; -webkit-appearance: none; }
+option { background: #222226; color: #ededf2; }
+}
+
+@layer components {
+.scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3c3c43 transparent; overscroll-behavior: contain; }
+.scroll::-webkit-scrollbar { width: 9px; }
+.scroll::-webkit-scrollbar-thumb { background: #3c3c43; border-radius: 9px; border: 2px solid var(--color-panel); }
+
+.card { background: color-mix(in srgb, var(--color-panel) 94%, transparent); border: 1px solid var(--color-line); border-radius: 8px; }
+.field {
+  background: var(--color-coal); border: 1px solid var(--color-line); border-radius: 5px; height: 30px;
+  transition: border-color .12s;
+}
+.field:hover { border-color: var(--color-line2); }
+.field:focus-within { border-color: var(--color-cyan); outline: none; }
+.field input:focus-visible, .field select:focus-visible { outline: none; }
+}
+
+@media (pointer: coarse) {
+  .field { height: 40px; }
+  .field input, .field select, textarea, .search input { font-size: 16px; } /* iOS zooms the page into smaller fields */
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* the text bar: the part stays visible through it while you type */
+.glass { background: rgb(25 25 28 / .86); border: 1px solid rgb(255 255 255 / .14); box-shadow: 0 12px 40px rgb(0 0 0 / .5), inset 0 1px 0 rgb(255 255 255 / .07); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); }

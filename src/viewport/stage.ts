@@ -1,0 +1,694 @@
+/**
+ * stage.ts: the three.js side of the app. Plain class, no React inside. It subscribes to
+ * the store, keeps the scene in step, and draws only when something changed.
+ * World space is bed space: millimetres, Z up, origin at the front-left corner.
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { layFlat } from '../app/actions';
+import { geos, tree } from '../app/geometry';
+import { inTurn } from '../app/model';
+import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
+import { hooks } from '../app/slicer';
+import { boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, SceneObject, ScenePart, set, State, useApp } from '../app/store';
+import { buildBed, buildNozzle, disposeTree } from './bed';
+import { DetailTool } from './detailtool';
+import { EdgeTool } from './edgetool';
+import { FaceTool, PartMesh, Tool3D, View } from './facetool';
+import { facetMesh, hullFacets } from './flat';
+import { PlaneTool } from './planetool';
+import { TextTool } from './texttool';
+import { rgb, Toolpaths } from './toolpaths';
+
+/** Default viewing direction: front left, looking down a little. */
+const HOME = new THREE.Vector3(-0.42, -1, 0.62);
+
+export class Stage implements View {
+  readonly canvas: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  readonly cam = new THREE.PerspectiveCamera(36, 1, 1, 6000);
+  private orbit: OrbitControls;
+  readonly gizmo: TransformControls;
+  readonly pivot = new THREE.Object3D();
+  readonly layer = new THREE.Group();
+  /** modelling tools by name; the store's `tool` decides which one is active */
+  private shapers: Partial<Record<State['tool'], Tool3D>> = {};
+  private tool: Tool3D | null = null;
+  private text!: TextTool;
+  private note = document.createElement('div');
+  private bed = new THREE.Group();
+  private models = new THREE.Group();
+  private meshes = new Map<string, { node: THREE.Group; parts: Map<string, PartMesh>; obj: SceneObject }>();
+  private brackets = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x22e6ff }));
+  private flats = new THREE.Group();
+  private flatHover: THREE.Mesh | null = null;
+  private paths = new Toolpaths();
+  private nozzle = buildNozzle();
+  private key = new THREE.DirectionalLight(0xffffff, 2.1);
+  private rig = new THREE.Group();
+  private brushRing = new THREE.Mesh(new THREE.RingGeometry(0.94, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.8 }));
+  private dirty = true;
+  private raf = 0;
+  private ro: ResizeObserver;
+  private stop: () => void;
+  private fly: { from: THREE.Vector3; to: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; s: number } | null = null;
+  private lastTick = 0;
+  onCamera: ((q: THREE.Quaternion) => void) | null = null;
+  /** share of the canvas hidden behind panels, px */
+  private pad = { l: 0, r: 0, t: 0, b: 0 };
+
+  constructor(private host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.localClippingEnabled = true;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.canvas = this.renderer.domElement;
+    this.canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;outline:none';
+    this.canvas.tabIndex = 0;
+    this.canvas.setAttribute('aria-label', '3D view of the build plate');
+    host.append(this.canvas);
+    // Phones send a made-up mouse press and click after every tap; those must not hit the bar that just opened.
+    this.canvas.addEventListener('touchend', (e) => { if (get().text && e.cancelable) e.preventDefault(); }, { passive: false });
+    this.canvas.addEventListener('mousedown', (e) => { if (get().text) e.preventDefault(); }); // or the tap that opens a text would take the focus, and a phone's keyboard, away again
+    this.scene.background = new THREE.Color(0x141416);
+    this.cam.up.set(0, 0, 1);
+
+    // Our pointer handlers must run before OrbitControls sees the event.
+    this.canvas.addEventListener('pointerdown', this.down);
+    this.canvas.addEventListener('pointermove', this.move);
+    this.canvas.addEventListener('pointerup', this.up);
+    this.canvas.addEventListener('pointercancel', this.up);
+    this.canvas.addEventListener('pointerleave', () => { this.brushRing.visible = false; if (!this.shaping) this.tool?.hover(-1e5, -1e5); this.invalidate(); });
+
+    this.orbit = new OrbitControls(this.cam, this.canvas);
+    this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.14; this.orbit.screenSpacePanning = true;
+    this.orbit.minDistance = 6; this.orbit.maxDistance = 2500; this.orbit.maxPolarAngle = Math.PI * 0.98;
+    this.orbit.addEventListener('change', () => { this.invalidate(); this.onCamera?.(this.cam.quaternion); });
+    this.orbit.addEventListener('start', () => { this.fly = null; });
+
+    this.gizmo = new TransformControls(this.cam, this.canvas);
+    this.gizmo.setSize(matchMedia('(pointer: coarse)').matches ? 1.15 : 0.85);
+    this.gizmo.setColors(0xff5a67, 0x39ff88, 0x4aa8ff, 0x22e6ff);
+    this.gizmo.addEventListener('change', () => this.invalidate());
+    this.gizmo.addEventListener('dragging-changed', (e) => { this.orbit.enabled = !e.value; if (e.value) this.beginGizmo(); else this.endGizmo(); });
+    this.gizmo.addEventListener('objectChange', () => this.applyGizmo());
+
+    this.scene.add(new THREE.HemisphereLight(0xe6ecff, 0x26262c, 1.15), this.key, this.key.target, this.rig, this.bed, this.models, this.brackets, this.flats, this.paths.group, this.nozzle, this.pivot, this.layer, this.gizmo.getHelper(), this.brushRing);
+    const fill = new THREE.DirectionalLight(0xbfe8ff, 0.7);
+    fill.position.set(1, 0.4, 1); this.rig.add(fill);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.bias = -0.0006; this.key.shadow.normalBias = 0.4;
+    this.brackets.frustumCulled = false; this.nozzle.visible = false; this.brushRing.visible = false; this.brushRing.renderOrder = 6;
+
+    this.note.className = 'pointer-events-none absolute left-0 top-0 z-10 hidden whitespace-nowrap rounded-md border border-line2 bg-panel px-2 py-1 font-medium shadow-lg shadow-black/50';
+    host.append(this.note);
+    const face = new FaceTool(this), stretch = new PlaneTool(this, 'stretch'), cut = new PlaneTool(this, 'cut'), detail = new DetailTool(this), edge = new EdgeTool(this), text = new TextTool(this);
+    this.shapers = { face, edge, stretch, cut, detail, text };
+    this.text = text;
+    hooks.text = (v) => text.apply(v);
+    hooks.edge = (v) => inTurn(() => edge.apply(v));
+    hooks.detail = (v) => inTurn(() => detail.apply(v));
+    hooks.face = (v) => inTurn(() => face.apply(v));
+    hooks.plane = (v) => inTurn(() => (get().tool === 'cut' ? cut : stretch).apply(v));
+
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(host);
+    this.resize();
+    this.syncBed(get());
+    this.sync(get(), null);
+    this.stop = useApp.subscribe((s, p) => this.sync(s, p));
+    hooks.thumbnail = (w, h) => this.thumbnail(w, h);
+    hooks.fit = () => this.look(HOME, false, true);
+    this.home(true);
+    const loop = (t: number): void => { this.raf = requestAnimationFrame(loop); this.tick(t); };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.raf); this.stop(); this.ro.disconnect(); this.orbit.dispose(); this.gizmo.dispose(); this.paths.dispose(); disposeTree(this.bed);
+    this.renderer.dispose(); this.canvas.remove();
+    delete hooks.thumbnail; delete hooks.fit; delete hooks.face; delete hooks.plane; delete hooks.detail; delete hooks.edge; delete hooks.text;
+    this.note.remove(); this.text.dispose();
+  }
+  invalidate(): void { this.dirty = true; }
+  bring(at: THREE.Vector3, y0: number, y1: number): void {
+    const w = this.host.clientWidth, h = this.host.clientHeight, p = at.clone().project(this.cam), x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h, my = Math.min(30, (y1 - y0) / 3), mx = w * 0.2;
+    const dx = x < mx || x > w - mx ? x - w / 2 : 0, dy = y < y0 + my || y > y1 - my ? y - (y0 + y1) / 2 : 0;
+    if (!dx && !dy) return;
+    const k = this.pixel(at), by = new THREE.Vector3(dx * k, -dy * k, 0).applyQuaternion(this.cam.quaternion);
+    this.fly = { from: this.cam.position.clone(), to: this.cam.position.clone().add(by), t0: this.orbit.target.clone(), t1: this.orbit.target.clone().add(by), s: 0 };
+    this.invalidate();
+  }
+  /** part of the canvas not covered by panels, px */
+  clear(): { l: number; r: number; t: number; b: number; w: number; h: number } { return { ...this.pad, w: this.host.clientWidth, h: this.host.clientHeight }; }
+  meshOf(object: string, part: string): PartMesh | null { return this.meshes.get(object)?.parts.get(part) ?? null; }
+  rayAt(x: number, y: number): THREE.Ray { this.aim(x, y); return this.ray.ray.clone(); }
+  pixel(at: THREE.Vector3): number { return (2 * this.cam.position.distanceTo(at) * Math.tan(THREE.MathUtils.degToRad(this.cam.fov) / 2)) / Math.max(1, this.host.clientHeight); }
+  label(text: string | null, at?: THREE.Vector3): void {
+    this.note.classList.toggle('hidden', !text);
+    if (!text || !at) return;
+    const p = at.clone().project(this.cam), w = this.host.clientWidth, h = this.host.clientHeight;
+    this.note.textContent = text;
+    const nw = this.note.offsetWidth, x = Math.max(8, Math.min(w - nw - 8, ((p.x + 1) / 2) * w + 18)), y = Math.max(8, Math.min(h - 40, ((1 - p.y) / 2) * h - 44));
+    this.note.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+
+  private resize(): void {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.cam.aspect = w / h;
+    this.offset();
+    this.dirty = true;
+    this.draw();
+  }
+  /** Shift the picture so the plate is centred in the part of the canvas not covered by panels. */
+  setPadding(l: number, r: number, t: number, b: number): void {
+    const more = b > this.pad.b + 40;
+    this.pad = { l, r, t, b }; this.offset(); this.invalidate();
+    if (more) this.keepInView(); // a panel opened at the bottom of a small screen
+  }
+  private offset(): void {
+    const w = this.host.clientWidth, h = this.host.clientHeight, { l, r, t, b } = this.pad;
+    if (w && h) this.cam.setViewOffset(w, h, (r - l) / 2, (b - t) / 2, w, h);
+    this.cam.updateProjectionMatrix();
+  }
+
+  private tick(t: number): void {
+    const dt = Math.min(0.1, (t - this.lastTick) / 1000);
+    this.lastTick = t;
+    if (this.fly) {
+      const f = this.fly;
+      f.s = Math.min(1, f.s + dt / 0.32);
+      const k = 1 - (1 - f.s) ** 3;
+      this.orbit.target.lerpVectors(f.t0, f.t1, k);
+      // Interpolate the offset on a sphere so quick views swing around the part.
+      const a = f.from.clone().sub(f.t0), b = f.to.clone().sub(f.t1), r = THREE.MathUtils.lerp(a.length(), b.length(), k);
+      const dir = a.normalize().lerp(b.normalize(), k).normalize();
+      this.cam.position.copy(this.orbit.target).addScaledVector(dir, r);
+      this.dirty = true;
+      if (f.s >= 1) this.fly = null;
+    }
+    this.orbit.update(dt);
+    const s = get();
+    if (s.playing && s.result) this.play(s, dt);
+    if (this.dirty) this.draw();
+  }
+  private draw(): void {
+    this.dirty = false;
+    this.rig.quaternion.copy(this.cam.quaternion);
+    this.renderer.render(this.scene, this.cam);
+    this.tool?.drawn?.();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Store → scene                                                      */
+  /* ---------------------------------------------------------------- */
+
+  private sync(s: State, p: State | null): void {
+    const ch = (k: keyof State): boolean => !p || s[k] !== p[k];
+    if (ch('printer') && (!p || s.printer.bedX !== p.printer.bedX || s.printer.bedY !== p.printer.bedY || s.printer.bedZ !== p.printer.bedZ)) { this.syncBed(s); if (p) this.home(); }
+    if (ch('objects') || ch('filaments') || ch('selected') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || (s.showOverhangs && ch('process'))) this.syncModels(s);
+    if (ch('selected') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
+    if (ch('tool')) this.syncBrackets(s);
+    if (p && this.tool) this.tool.sync(s, p);
+    if (ch('result')) { if (s.result) { this.paths.load(s.result.preview, s.result.filaments, s.colorBy); if (!s.result.report) this.home(); } else this.paths.dispose(); }
+    else if (ch('colorBy') && s.result) this.paths.recolor(s.result.filaments, s.colorBy);
+    if (ch('result') || ch('lo') || ch('hi') || ch('cursor') || ch('hidden') || ch('dim') || ch('showSeams') || ch('showRetracts') || ch('mode') || ch('colorBy')) this.syncPreview(s);
+    this.invalidate();
+  }
+
+  private syncBed(s: State): void {
+    disposeTree(this.bed);
+    this.bed.clear();
+    this.bed.add(buildBed(s.printer));
+    const { bedX: X, bedY: Y } = s.printer, r = Math.max(X, Y);
+    this.key.position.set(X / 2 - r * 0.5, Y / 2 - r * 0.65, r * 1.25);
+    this.key.target.position.set(X / 2, Y / 2, 0);
+    const c = this.key.shadow.camera;
+    c.left = -r * 0.75; c.right = r * 0.75; c.top = r * 0.75; c.bottom = -r * 0.75; c.near = r * 0.3; c.far = r * 3; c.updateProjectionMatrix();
+  }
+
+  private syncModels(s: State): void {
+    const live = new Set(s.objects.map((o) => o.id));
+    for (const [id, m] of this.meshes) if (!live.has(id)) { this.models.remove(m.node); for (const q of m.parts.values()) this.freePart(q); this.meshes.delete(id); }
+    const sel = new Set(s.selected);
+    for (const o of s.objects) {
+      let rec = this.meshes.get(o.id);
+      if (!rec) { rec = { node: new THREE.Group(), parts: new Map(), obj: o }; rec.node.matrixAutoUpdate = false; rec.node.userData.id = o.id; this.models.add(rec.node); this.meshes.set(o.id, rec); }
+      rec.obj = o;
+      if (!this.dragging) { rec.node.matrix.copy(matrixOf(o)); rec.node.matrixWorldNeedsUpdate = true; }
+      const bad = isOutside(o, s.printer);
+      const ids = new Set(o.parts.map((q) => q.id));
+      for (const [id, m] of rec.parts) if (!ids.has(id)) { rec.node.remove(m); this.freePart(m); rec.parts.delete(id); }
+      for (const q of o.parts) {
+        let m = rec.parts.get(q.id);
+        if (!m || m.userData.geo !== q.geo) { if (m) { rec.node.remove(m); this.freePart(m); } m = this.makePart(q); rec.parts.set(q.id, m); rec.node.add(m); }
+        m.userData.object = o.id; m.userData.part = q.id; m.userData.textConfig = q.text ? o.texts?.find((t) => t.id === q.text) : undefined;
+        this.paintPart(m, q, s);
+        const mat = m.material, painted = !!q.paint;
+        mat.vertexColors = painted;
+        const base = bad ? '#ff5a67' : painted ? '#ffffff' : s.filaments[Math.min(q.slot, s.filaments.length - 1)]?.color ?? '#cccccc';
+        mat.color.set(base);
+        mat.emissive.set(sel.has(o.id) && s.mode === 'prepare' ? '#0b3a44' : '#000000');
+        const ghost = s.mode === 'preview';
+        mat.transparent = ghost; mat.opacity = ghost ? 0.12 : 1; mat.depthWrite = !ghost;
+        mat.userData.over.value = s.showOverhangs && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
+        m.castShadow = !ghost;
+        mat.needsUpdate = mat.userData.was !== `${painted}${ghost}`; mat.userData.was = `${painted}${ghost}`;
+      }
+    }
+    this.models.visible = s.mode === 'prepare' || s.ghost;
+    if (!this.stroke) pruneSkins(s.objects.flatMap((o) => o.parts));
+    this.syncBrackets(s);
+  }
+  private makePart(q: ScenePart): PartMesh {
+    const g = geos.get(q.geo)!;
+    tree(g);
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.04, flatShading: false });
+    const over = { value: 2 };
+    mat.userData.over = over;
+    // Overhang view: tint faces that lean further out than the support threshold.
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uOver = over;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vDown;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDown = -normalize(mat3(modelMatrix) * objectNormal * sign(determinant(mat3(modelMatrix)))).z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDown;\nuniform float uOver;').replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));');
+    };
+    const m = new THREE.Mesh(g.geometry, mat) as PartMesh;
+    m.userData.geo = q.geo; m.receiveShadow = true;
+    return m;
+  }
+  private freePart(m: PartMesh): void { m.material.dispose(); this.freeOwn(m); }
+  /** Dispose a private geometry without touching the position buffers it shares with others. */
+  private freeOwn(m: PartMesh): void { if (!m.userData.own) return; m.geometry.deleteAttribute('position'); m.geometry.deleteAttribute('normal'); m.geometry.dispose(); m.userData.own = false; m.userData.paint = undefined; }
+
+  /** Painted parts get a private geometry: positions from their (possibly refined) skin plus their own colors. */
+  private paintPart(m: PartMesh, q: ScenePart, s: State, live?: { skin: Skin; paint: Uint8Array }): void {
+    const g = geos.get(q.geo)!, paint = live?.paint ?? q.paint;
+    if (!paint) { if (m.userData.own) { this.freeOwn(m); m.geometry = g.geometry; } return; }
+    const skin = live?.skin ?? skinOf(q), { pos, nor } = skin.buffers(), key = s.filaments.map((f) => f.color).join() + q.slot;
+    const fresh = !m.userData.own || m.geometry.getAttribute('position') !== pos;
+    if (!fresh && !live && m.userData.paint === paint && m.userData.key === key) return;
+    if (fresh) {
+      const own = new THREE.BufferGeometry();
+      own.setAttribute('position', pos); own.setAttribute('normal', nor);
+      own.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(pos.array.length), 3, true));
+      own.boundingBox = g.geometry.boundingBox; own.boundingSphere = g.geometry.boundingSphere;
+      (own as unknown as { boundsTree: unknown }).boundsTree = tree(g); // refining never moves the surface, so picking can use the original
+      this.freeOwn(m);
+      m.geometry = own; m.userData.own = true;
+    }
+    const a = m.geometry.getAttribute('color') as THREE.BufferAttribute, c = a.array as Uint8Array;
+    const pal = s.filaments.map((f) => { const l = new THREE.Color(f.color); return [l.r * 255, l.g * 255, l.b * 255]; });
+    const put = (t: number): void => { const k = pal[Math.min(pal.length - 1, paint[t] ? paint[t] - 1 : q.slot)]; for (let v = t * 9; v < t * 9 + 9; v += 3) { c[v] = k[0]; c[v + 1] = k[1]; c[v + 2] = k[2]; } };
+    if (live && !fresh && m.userData.key === key) for (const t of skin.touched) { put(t); a.addUpdateRange(t * 9, 9); }
+    else { for (let t = 0; t < skin.n; t++) put(t); a.clearUpdateRanges(); }
+    skin.touched.length = 0;
+    a.needsUpdate = true;
+    m.geometry.setDrawRange(0, skin.n * 3);
+    m.userData.paint = paint; m.userData.key = key;
+  }
+
+  /** Corner brackets around each selected object, like selection marks in CAD. */
+  private syncBrackets(s: State): void {
+    const v: number[] = [];
+    if (s.mode === 'prepare' && !this.shapers[s.tool]) for (const o of s.objects) if (s.selected.includes(o.id)) {
+      const rec = this.meshes.get(o.id);
+      const b = this.dragging && rec ? new THREE.Box3().setFromObject(rec.node, false) : boxOfObject(o);
+      const e = 1.2, x = [b.min.x - e, b.max.x + e], y = [b.min.y - e, b.max.y + e], z = [Math.max(0.05, b.min.z - e), b.max.z + e];
+      const k = Math.min(8, Math.min(x[1] - x[0], y[1] - y[0], z[1] - z[0]) * 0.28);
+      for (const i of [0, 1]) for (const j of [0, 1]) for (const l of [0, 1]) {
+        const p = [x[i], y[j], z[l]];
+        v.push(...p, p[0] + (i ? -k : k), p[1], p[2], ...p, p[0], p[1] + (j ? -k : k), p[2], ...p, p[0], p[1], p[2] + (l ? -k : k));
+      }
+    }
+    this.brackets.geometry.dispose();
+    this.brackets.geometry = new THREE.BufferGeometry();
+    this.brackets.geometry.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    this.brackets.visible = v.length > 0;
+  }
+
+  private syncPreview(s: State): void {
+    const on = s.mode === 'preview' && !!s.result;
+    this.paths.group.visible = on;
+    this.nozzle.visible = false;
+    if (!on) return;
+    const p = s.result!.preview, start = p.layerStart[s.hi], end = p.layerStart[s.hi + 1];
+    const whole = Math.ceil(s.cursor), frac = s.cursor >= whole ? 1 : 1 - (whole - s.cursor);
+    this.paths.view({ min: p.layerStart[s.lo], max: start + whole, frac, active: start, dim: s.dim && (s.hi < p.layerZ.length - 1 || whole < end - start), hidden: s.hidden }, s.showSeams, s.showRetracts);
+    const m = globalMove(s);
+    const q = (m + (whole ? 1 : 0)) * 3, a = Math.max(0, m) * 3;
+    if (m >= 0 && q + 2 < p.pos.length) {
+      this.nozzle.position.set(p.pos[a] + (p.pos[q] - p.pos[a]) * frac, p.pos[a + 1] + (p.pos[q + 1] - p.pos[a + 1]) * frac, p.pos[a + 2] + (p.pos[q + 2] - p.pos[a + 2]) * frac);
+      this.nozzle.visible = !(s.hi === p.layerZ.length - 1 && whole >= end - start);
+    }
+  }
+
+  /** Real-time playback: advance the clock and look up which move is being printed. */
+  private play(s: State, dt: number): void {
+    const p = s.result!.preview;
+    const m = Math.max(0, globalMove(s)), w = Math.ceil(s.cursor), f = s.cursor >= w ? 1 : 1 - (w - s.cursor);
+    const t0 = m > 0 ? p.time[m - 1] : 0, t = t0 + (p.time[m] - t0) * (w ? f : 0) + dt * s.rate;
+    let lo = m, hi = p.n - 1;
+    while (lo < hi) { const k = (lo + hi) >> 1; if (p.time[k] < t) lo = k + 1; else hi = k; }
+    let layer = s.hi;
+    while (layer + 1 < p.layerZ.length && lo >= p.layerStart[layer + 1]) layer++;
+    const a = lo > 0 ? p.time[lo - 1] : 0, d = p.time[lo] - a;
+    const cursor = lo - p.layerStart[layer] + (d > 0 ? Math.min(1, Math.max(0.001, (t - a) / d)) : 1);
+    set(lo >= p.n - 1 && t >= p.time[p.n - 1] ? { hi: layer, cursor: p.layerStart[layer + 1] - p.layerStart[layer], playing: false } : { hi: layer, cursor });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Tools                                                              */
+  /* ---------------------------------------------------------------- */
+
+  private syncTools(s: State): void {
+    const shaper = s.mode === 'prepare' ? this.shapers[s.tool] ?? null : null;
+    if (shaper !== this.tool) { this.tool?.leave(); this.tool = shaper; if (shaper) { this.gizmo.detach(); shaper.enter(); shaper.sync(s, null); } }
+    if (shaper) { disposeTree(this.flats); this.flats.clear(); this.flatHover = null; return; }
+    const one = s.mode === 'prepare' && s.selected.length > 0;
+    const mode = s.tool === 'move' ? 'translate' : s.tool === 'rotate' ? 'rotate' : s.tool === 'scale' ? 'scale' : null;
+    disposeTree(this.flats); this.flats.clear(); this.flatHover = null;
+    if (s.mode === 'prepare' && s.tool === 'flat') for (const o of s.objects) if (!s.selected.length || s.selected.includes(o.id)) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x22e6ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+      for (const f of hullFacets(o.parts.map((q) => q.geo), matrixOf(o))) { const m = facetMesh(f, mat.clone()); m.userData.object = o.id; this.flats.add(m); }
+    }
+    if (!one || !mode) { this.gizmo.detach(); return; }
+    if (this.dragging) return;
+    this.placePivot(s);
+    this.gizmo.setMode(mode);
+    this.gizmo.setSpace(mode === 'scale' ? 'local' : 'world');
+    this.gizmo.showZ = true;
+    this.gizmo.attach(this.pivot);
+  }
+  private placePivot(s: State): void {
+    const b = new THREE.Box3();
+    const sel = s.objects.filter((o) => s.selected.includes(o.id));
+    for (const o of sel) b.union(boxOfObject(o));
+    b.getCenter(this.pivot.position);
+    if (sel.length === 1) { this.pivot.position.set(...sel[0].pos); this.pivot.quaternion.set(...sel[0].quat); } else this.pivot.quaternion.identity();
+    if (s.tool !== 'scale') this.pivot.quaternion.identity();
+    this.pivot.scale.set(1, 1, 1);
+    this.pivot.updateMatrixWorld();
+  }
+  private dragging = false;
+  private start: { inv: THREE.Matrix4; items: { id: string; m: THREE.Matrix4 }[] } | null = null;
+  private beginGizmo(): void {
+    const s = get();
+    this.press = null; // on touch screens our own handler sees the handle first
+    if (this.tool) { this.tool.gizmoStart?.(); return; }
+    this.dragging = true;
+    this.gizmo.setRotationSnap(s.snap ? THREE.MathUtils.degToRad(5) : null);
+    this.gizmo.setTranslationSnap(s.snap ? 1 : null);
+    this.gizmo.setScaleSnap(s.snap ? 0.05 : null);
+    this.pivot.updateMatrixWorld();
+    this.start = { inv: this.pivot.matrixWorld.clone().invert(), items: s.objects.filter((o) => s.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })) };
+  }
+  private applyGizmo(): void {
+    if (this.tool) { this.tool.gizmoMove?.(); this.invalidate(); return; }
+    if (!this.start) return;
+    const s = get();
+    if (s.tool === 'scale') {
+      const k = this.pivot.scale;
+      if (s.uniform || s.selected.length > 1) { const axis = this.gizmo.axis ?? 'XYZ', v = axis.startsWith('X') && axis.length === 1 ? k.x : axis === 'Y' ? k.y : axis === 'Z' ? k.z : (k.x + k.y + k.z) / 3; k.setScalar(Math.max(0.01, Math.abs(v))); }
+      else k.set(Math.max(0.01, Math.abs(k.x)), Math.max(0.01, Math.abs(k.y)), Math.max(0.01, Math.abs(k.z)));
+    }
+    this.pivot.updateMatrixWorld();
+    const d = new THREE.Matrix4().multiplyMatrices(this.pivot.matrixWorld, this.start.inv);
+    for (const it of this.start.items) { const r = this.meshes.get(it.id); if (r) { r.node.matrix.multiplyMatrices(d, it.m); r.node.matrixWorldNeedsUpdate = true; } }
+    this.models.updateMatrixWorld(true);
+    this.syncBrackets(s);
+    this.invalidate();
+  }
+  private endGizmo(): void {
+    if (this.tool) { this.tool.gizmoEnd?.(); return; }
+    const st = this.start;
+    this.dragging = false; this.start = null;
+    if (!st) return;
+    this.commit(st.items.map((i) => i.id));
+  }
+  /** Read transforms back from the scene into the store. */
+  private commit(ids: string[]): void {
+    const s = get(), pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    let moved = false;
+    const next = s.objects.map((o) => {
+      const r = ids.includes(o.id) ? this.meshes.get(o.id) : null;
+      if (!r) return o;
+      const m = r.node.matrix;
+      if (m.equals(matrixOf(o))) return o;
+      moved = true;
+      m.decompose(pos, q, sc);
+      // decompose() puts any mirroring on X; restore the axis it came from.
+      const want = o.scale.map(Math.sign);
+      if (want[0] * want[1] * want[2] < 0 && want[0] > 0) {
+        const axis = want[1] < 0 ? 1 : 2;
+        const f = new THREE.Quaternion().setFromAxisAngle(axis === 1 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0), Math.PI);
+        q.multiply(f); sc.x = Math.abs(sc.x); if (axis === 1) sc.y = -Math.abs(sc.y); else sc.z = -Math.abs(sc.z);
+      }
+      const o2: SceneObject = { ...o, pos: [pos.x, pos.y, pos.z], quat: [q.x, q.y, q.z, q.w], scale: [sc.x, sc.y, sc.z] };
+      return s.autoDrop ? dropped(o2) : o2;
+    });
+    if (moved) edit(next); else this.sync(s, null);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Pointer                                                            */
+  /* ---------------------------------------------------------------- */
+
+  private ray = new THREE.Raycaster();
+  private press: { x: number; y: number; id: string | null; hit: THREE.Vector3 | null; moved: boolean; drag: boolean; add: boolean } | null = null;
+  private stroke: { object: string; part: ScenePart; mesh: PartMesh; skin: Skin; paint: Uint8Array; x: number; y: number } | null = null;
+
+  private aim(x: number, y: number): void {
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
+    (this.ray as unknown as { firstHitOnly: boolean }).firstHitOnly = true;
+  }
+  pickAt(x: number, y: number): THREE.Intersection | null { this.aim(x, y); return this.ray.intersectObject(this.models, true)[0] ?? null; }
+  private pick(e: PointerEvent): THREE.Intersection | null { return this.pickAt(e.clientX, e.clientY); }
+
+  private down = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    const s = get();
+    if (s.mode !== 'prepare') return;
+    if (e.pointerType !== 'mouse' && this.gizmo.object) { // a finger never hovers, so ask the gizmo now
+      const r = this.canvas.getBoundingClientRect();
+      (this.gizmo as unknown as { pointerHover(p: { x: number; y: number; button: number }): void }).pointerHover({ x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1, button: 0 });
+    }
+    if (this.gizmo.axis && (this.gizmo as unknown as { enabled: boolean }).enabled && this.gizmo.object) return; // on a gizmo handle
+    const hit = this.pick(e), id = (hit?.object.userData.object as string) ?? null;
+    if (this.tool) {
+      if (this.tool.down(e, hit)) { this.shaping = true; this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); }
+      this.press = { x: e.clientX, y: e.clientY, id, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false };
+      return;
+    }
+    if (s.tool === 'paint' && hit && id) { this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); this.beginStroke(hit, e); return; }
+    const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || s.selected.includes(id));
+    this.press = { x: e.clientX, y: e.clientY, id, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey };
+    if (canDrag) this.orbit.enabled = false;
+  };
+  private shaping = false;
+  private move = (e: PointerEvent): void => {
+    const s = get();
+    if (this.tool && s.mode === 'prepare') {
+      if (this.shaping) { this.tool.drag(e); return; }
+      if (!this.press && e.pointerType === 'mouse' && !e.buttons && !this.gizmo.dragging) this.tool.hover(e.clientX, e.clientY);
+      if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) >= 5) this.press.moved = true;
+      return;
+    }
+    if (s.mode === 'prepare' && s.tool === 'flat' && !this.press?.moved) this.hoverFlat(e);
+    if (s.mode === 'prepare' && s.tool === 'paint' && (this.stroke || e.pointerType === 'mouse')) {
+      const hit = this.pick(e);
+      this.brushRing.visible = !!hit && s.brush.kind === 'brush';
+      if (hit) {
+        const n = hit.normal?.clone() ?? new THREE.Vector3(0, 0, 1);
+        this.brushRing.position.copy(hit.point).addScaledVector(n.transformDirection(hit.object.matrixWorld), 0.1);
+        this.brushRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+        this.brushRing.scale.setScalar(s.brush.radius);
+      }
+      this.invalidate();
+      if (this.stroke) { this.strokeTo(e); return; }
+    }
+    const p = this.press;
+    if (!p) return;
+    if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) return;
+    if (!p.moved) {
+      p.moved = true;
+      if (p.drag && p.id) {
+        if (!s.selected.includes(p.id)) set({ selected: [p.id] });
+        const t = get();
+        this.dragging = true;
+        this.gizmo.detach();
+        this.start = { inv: new THREE.Matrix4(), items: t.objects.filter((o) => t.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })) };
+        this.canvas.setPointerCapture(e.pointerId);
+      }
+    }
+    if (p.drag && p.hit && this.start) {
+      // Slide on the horizontal plane through the grabbed point.
+      this.aim(e.clientX, e.clientY);
+      const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -p.hit.z), new THREE.Vector3());
+      if (!at) return;
+      let dx = at.x - p.hit.x, dy = at.y - p.hit.y;
+      if (s.snap) { dx = Math.round(dx); dy = Math.round(dy); }
+      const d = new THREE.Matrix4().makeTranslation(dx, dy, 0);
+      for (const it of this.start.items) { const r = this.meshes.get(it.id); if (r) { r.node.matrix.multiplyMatrices(d, it.m); r.node.matrixWorldNeedsUpdate = true; } }
+      this.models.updateMatrixWorld(true);
+      this.syncBrackets(get());
+      this.invalidate();
+    }
+  };
+  private up = (e: PointerEvent): void => {
+    if (this.stroke) { this.endStroke(); this.orbit.enabled = true; return; }
+    const p = this.press, s = get();
+    this.press = null;
+    if (this.shaping) { this.shaping = false; this.orbit.enabled = true; this.tool?.up(); return; }
+    if (!p) return;
+    this.orbit.enabled = true;
+    if (this.tool) { if (!p.moved) this.tool.tap(this.pick(e), e); return; }
+    if (p.moved) {
+      if (p.drag && this.start) { const ids = this.start.items.map((i) => i.id); this.dragging = false; this.start = null; this.commit(ids); this.syncTools(get()); }
+      return;
+    }
+    if (s.tool === 'flat') { this.hoverFlat(e); const m = this.flatHover; if (m) { layFlat(m.userData.object, m.userData.facet.normal); return; } }
+    if (s.tool === 'move' && s.mode === 'prepare' && p.id && !p.add && this.text.openAt(this.pick(e), true)) return; // tapping a text edits it
+    if (p.add && p.id) set({ selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
+    else if (p.id) { if (s.selected.length !== 1 || s.selected[0] !== p.id) set({ selected: [p.id] }); }
+    else if (s.selected.length && s.tool !== 'paint') set({ selected: [] });
+  };
+
+  private hoverFlat(e: PointerEvent): void {
+    this.aim(e.clientX, e.clientY);
+    const h = this.ray.intersectObjects(this.flats.children, false)[0], m = (h?.object as THREE.Mesh) ?? null;
+    if (m === this.flatHover) return;
+    if (this.flatHover) (this.flatHover.material as THREE.MeshBasicMaterial).opacity = 0.3;
+    if (m) (m.material as THREE.MeshBasicMaterial).opacity = 0.75;
+    this.flatHover = m;
+    this.canvas.style.cursor = m ? 'pointer' : '';
+    this.invalidate();
+  }
+
+  /* ---- painting ------------------------------------------------------ */
+
+  private beginStroke(hit: THREE.Intersection, e: PointerEvent): void {
+    const s = get(), obj = s.objects.find((o) => o.id === hit.object.userData.object), part = obj?.parts.find((q) => q.id === hit.object.userData.part);
+    if (!obj || !part) return;
+    const skin = s.brush.kind === 'brush' ? skinOf(part).fork() : skinOf(part), paint = new Uint8Array(skin.capacity);
+    if (part.paint) paint.set(part.paint);
+    this.stroke = { object: obj.id, part, mesh: hit.object as PartMesh, skin, paint, x: e.clientX, y: e.clientY };
+    this.addStroke([hit]);
+    this.showStroke();
+  }
+  /** Follow the pointer; fast moves are filled in with extra dabs so the line stays closed. */
+  private strokeTo(e: PointerEvent): void {
+    const st = this.stroke!, b = get().brush, x0 = st.x, y0 = st.y;
+    const mm = (2 * this.cam.position.distanceTo(st.mesh.localToWorld(st.mesh.geometry.boundingSphere!.center.clone())) * Math.tan(THREE.MathUtils.degToRad(this.cam.fov) / 2)) / this.host.clientHeight; // size of a pixel at the part
+    const n = b.kind === 'fill' ? 1 : Math.min(40, Math.max(1, Math.ceil((Math.hypot(e.clientX - x0, e.clientY - y0) * mm) / (b.radius * 0.4))));
+    const hits: THREE.Intersection[] = [];
+    for (let i = 1; i <= n; i++) { const hit = this.pickAt(x0 + ((e.clientX - x0) * i) / n, y0 + ((e.clientY - y0) * i) / n); if (hit) hits.push(hit); }
+    this.addStroke(hits);
+    st.x = e.clientX; st.y = e.clientY;
+    this.showStroke();
+  }
+  private addStroke(hits: THREE.Intersection[]): void {
+    const st = this.stroke!, { brush } = get(), on = hits.filter((h) => h.object === st.mesh && h.faceIndex != null);
+    if (!on.length) return;
+    const inv = st.mesh.matrixWorld.clone().invert(), at = on.map((h) => h.point.clone().applyMatrix4(inv));
+    const v = brush.slot === st.part.slot ? 0 : brush.slot + 1; // the part's own filament erases
+    if (brush.kind === 'fill') st.skin.fill(on[0].faceIndex!, at[0], brush.angle, v, st.paint);
+    else st.paint = st.skin.dab(at, brush.radius, new THREE.Vector3().setFromMatrixScale(st.mesh.matrixWorld), this.ray.ray.direction.clone().transformDirection(inv), v, st.paint);
+  }
+  /** Show the stroke right away; the store is updated once, when it ends. */
+  private showStroke(): void {
+    const st = this.stroke!, mat = st.mesh.material;
+    if (!st.skin.touched.length) return;
+    this.paintPart(st.mesh, st.part, get(), st);
+    mat.vertexColors = true; mat.color.set('#ffffff'); mat.needsUpdate = mat.userData.was !== 'truefalse'; mat.userData.was = 'truefalse';
+    this.invalidate();
+  }
+  private endStroke(): void {
+    const st = this.stroke, s = get();
+    this.stroke = null;
+    if (!st) return;
+    const any = st.paint.some((x) => x), paint = any ? st.paint.slice(0, st.skin.n) : undefined;
+    const cuts = !any ? undefined : st.skin.cuts.length === (st.part.cuts?.length ?? 0) ? st.part.cuts : keepSkin(st.skin);
+    edit(s.objects.map((o) => (o.id !== st.object ? o : { ...o, sample: undefined, parts: o.parts.map((q) => (q.id === st.part.id ? { ...q, paint, cuts } : q)) })));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Camera                                                             */
+  /* ---------------------------------------------------------------- */
+
+  /** Frame the parts on the plate, or the whole plate when it is empty. */
+  home(jump = false): void { this.look(HOME, jump); }
+  view(name: 'top' | 'front' | 'left' | 'right' | 'back' | 'bottom' | 'iso'): void {
+    const d = { top: [0, -0.0008, 1], bottom: [0, -0.0008, -1], front: [0, -1, 0.0008], back: [0, 1, 0.0008], left: [-1, 0, 0.0008], right: [1, 0, 0.0008], iso: [-0.42, -1, 0.62] }[name];
+    this.look(new THREE.Vector3(...(d as [number, number, number])), false);
+  }
+  private look(dir: THREE.Vector3, jump: boolean, all = false): void {
+    const s = get(), b = new THREE.Box3();
+    const sel = s.objects.filter((o) => s.selected.includes(o.id));
+    for (const o of sel.length && !all && s.mode === 'prepare' ? sel : s.objects) b.union(boxOfObject(o));
+    // A G-code file opened from disk has no models behind it: frame its toolpaths.
+    if (s.mode === 'preview' && s.result && !s.result.report) { const q = s.result.preview.stats.bounds; if (Number.isFinite(q[0])) b.set(new THREE.Vector3(q[0], q[1], 0), new THREE.Vector3(q[3], q[4], q[5])); }
+    if (b.isEmpty()) b.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(s.printer.bedX, s.printer.bedY, s.printer.bedZ * 0.12));
+    const c = b.getCenter(new THREE.Vector3()), r = Math.max(18, b.getSize(new THREE.Vector3()).length() / 2);
+    const w = Math.max(80, this.host.clientWidth - this.pad.l - this.pad.r), h = Math.max(80, this.host.clientHeight - this.pad.t - this.pad.b);
+    const v = THREE.MathUtils.degToRad(this.cam.fov) / 2, k = h / this.host.clientHeight, kw = w / this.host.clientHeight;
+    const dist = (r * 1.12) / Math.sin(Math.atan(Math.tan(v) * Math.min(k, kw)));
+    const to = c.clone().addScaledVector(dir.clone().normalize(), dist);
+    if (jump) { this.fly = null; this.orbit.target.copy(c); this.cam.position.copy(to); this.orbit.update(); this.invalidate(); this.onCamera?.(this.cam.quaternion); return; }
+    this.fly = { from: this.cam.position.clone(), to, t0: this.orbit.target.clone(), t1: c, s: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0 };
+  }
+  /** Step back, without turning, if panels now cover part of the selection. */
+  private keepInView(): void {
+    const s = get(), sel = s.objects.filter((o) => s.selected.includes(o.id));
+    if (s.mode !== 'prepare' || !sel.length || this.dragging) return;
+    const b = new THREE.Box3(), w = this.host.clientWidth, h = this.host.clientHeight, p = new THREE.Vector3(), { l, r, t, b: low } = this.pad;
+    for (const o of sel) b.union(boxOfObject(o));
+    this.cam.updateMatrixWorld();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < 8; i++) { p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).project(this.cam); const x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const slack = 24;
+    if (x0 > l - slack && x1 < w - r + slack && y0 > t - slack && y1 < h - low + slack) return;
+    this.look(this.cam.position.clone().sub(this.orbit.target), false);
+  }
+  get quaternion(): THREE.Quaternion { return this.cam.quaternion; }
+
+  /** Small PNG of the parts alone, embedded in the G-code for the printer's screen. */
+  private thumbnail(w: number, h: number): string {
+    const s = get(), b = new THREE.Box3();
+    for (const o of s.objects) b.union(boxOfObject(o));
+    if (b.isEmpty()) return '';
+    const cam = new THREE.PerspectiveCamera(30, w / h, 1, 6000);
+    cam.up.set(0, 0, 1);
+    const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2;
+    cam.position.copy(c).addScaledVector(new THREE.Vector3(-0.42, -1, 0.62).normalize(), (r * 1.06) / Math.sin(THREE.MathUtils.degToRad(15)));
+    cam.lookAt(c); cam.updateMatrixWorld();
+    const hide = [this.bed, this.brackets, this.flats, this.paths.group, this.nozzle, this.gizmo.getHelper(), this.brushRing] as THREE.Object3D[];
+    const was = hide.map((o) => o.visible), mv = this.models.visible, bg = this.scene.background;
+    hide.forEach((o) => { o.visible = false; }); this.models.visible = true; this.scene.background = null;
+    const keep: [THREE.MeshStandardMaterial, number, boolean, number][] = [];
+    for (const m of this.meshes.values()) for (const q of m.parts.values()) { const t = q.material; keep.push([t, t.opacity, t.transparent, t.emissive.getHex()]); t.opacity = 1; t.transparent = false; t.emissive.setHex(0); }
+    const scale = 2, rt = new THREE.WebGLRenderTarget(w * scale, h * scale, { samples: 4, colorSpace: THREE.SRGBColorSpace });
+    const old = this.renderer.getClearAlpha();
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.setRenderTarget(rt); this.renderer.clear(); this.rig.quaternion.copy(cam.quaternion); this.renderer.render(this.scene, cam);
+    const px = new Uint8Array(w * h * scale * scale * 4);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, w * scale, h * scale, px);
+    this.renderer.setRenderTarget(null); this.renderer.setClearAlpha(old); rt.dispose();
+    keep.forEach(([t, o, tr, em]) => { t.opacity = o; t.transparent = tr; t.emissive.setHex(em); });
+    hide.forEach((o, i) => { o.visible = was[i]; }); this.models.visible = mv; this.scene.background = bg;
+    this.invalidate();
+    const big = document.createElement('canvas'); big.width = w * scale; big.height = h * scale;
+    const img = new ImageData(w * scale, h * scale);
+    for (let y = 0; y < h * scale; y++) img.data.set(px.subarray((h * scale - 1 - y) * w * scale * 4, (h * scale - y) * w * scale * 4), y * w * scale * 4);
+    big.getContext('2d')!.putImageData(img, 0, 0);
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const k = out.getContext('2d')!; k.imageSmoothingQuality = 'high'; k.drawImage(big, 0, 0, w, h);
+    return out.toDataURL('image/png').split(',')[1] ?? '';
+  }
+}
+
+export { rgb };

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" style="background:#141416">
+  <head>
+    <meta charset="utf-8" />
+    <title>ApexSlice: 3D printing slicer in your browser</title>
+    <meta name="description" content="Free 3D printing slicer and model editor. Import STL and 3MF, push and pull faces, add text, paint colors, then slice and export G-code. Nothing to install, and your files stay on your device." />
+    <link rel="canonical" href="https://masterdream151.github.io/apex-slice/" />
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="ApexSlice" />
+    <meta property="og:description" content="A 3D printing slicer and model editor that runs in your browser." />
+    <meta property="og:url" content="https://masterdream151.github.io/apex-slice/" />
+    <meta property="og:image" content="https://masterdream151.github.io/apex-slice/preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="claude:search" content="ApexSlice is a 3D printing slicer that runs in the browser. Drop in an STL, OBJ or 3MF or start from a simple shape, push and pull faces, round edges, lengthen, cut, add holes and text, paint it, choose walls, infill and supports, then slice and scrub through the colour-coded toolpaths layer by layer and export Klipper or Marlin G-code. Dark CAD-style workspace with a 3D viewport, similar to OrcaSlicer, Bambu Studio or Simplify3D." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#141416" />
+  </head>
+  <body>
+    <div id="root"><p style="font:500 16px system-ui,sans-serif;color:#a2a2ad;padding:24px">Starting ApexSlice…</p></div>
+    <script>
+      // If the app itself never runs, say why instead of showing "Starting" for ever.
+      (function () {
+        var failed = '';
+        function tell() {
+          var root = document.getElementById('root');
+          if (!root || root.querySelector('canvas, header')) return;
+          var source = !!document.querySelector('script[src="/src/main.tsx"]');
+          var p = document.createElement('p'), more = source && location.protocol === 'file:'
+            ? 'This is the source page, and browsers do not load its modules from a file. Open ApexSlice.html instead, or run "npm install" and "npm run dev" in this folder and open the address it prints.'
+            : 'Update your browser, or try Chrome, Edge, Firefox or Safari in a current version. If you host this page yourself, open it over http:// or https:// from a web server.';
+          p.style.cssText = 'font:500 16px/1.5 system-ui,sans-serif;color:#ededf2;padding:24px;max-width:560px';
+          p.textContent = 'ApexSlice could not start. ' + more + (failed ? ' (' + failed + ')' : '');
+          root.textContent = ''; root.appendChild(p);
+        }
+        window.addEventListener('error', function (e) { failed = failed || e.message || ''; if (e.target && e.target.tagName === 'SCRIPT') tell(); }, true);
+        window.addEventListener('load', function () { setTimeout(tell, 6000); });
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

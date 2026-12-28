@@ -1,0 +1,114 @@
+/** Registry of loaded meshes. Heavy buffers live here, outside React state; objects refer to them by id. */
+import * as THREE from 'three';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
+import { convexHull } from '../engine/adhesion';
+import { ImportedObject } from '../io/types';
+import { forget } from './topology';
+
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+export interface Geo {
+  id: string;
+  /** centred on the object's bounding box; 9 floats per triangle */
+  positions: Float32Array;
+  geometry: THREE.BufferGeometry & { boundsTree?: MeshBVH };
+  tris: number;
+  volume: number;
+}
+export const geos = new Map<string, Geo>();
+let serial = 0;
+const visit = Math.floor(Math.random() * 36 ** 5).toString(36); // keeps ids apart from those of a plate restored from an earlier visit
+export const uid = (p: string): string => `${p}${visit}-${(++serial).toString(36)}`;
+
+export function register(positions: Float32Array, id = uid('g')): string {
+  const geometry = new THREE.BufferGeometry() as Geo['geometry'];
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  let volume = 0;
+  const p = positions;
+  for (let i = 0; i < p.length; i += 9) volume += (p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) - p[i + 1] * (p[i + 3] * p[i + 8] - p[i + 5] * p[i + 6]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6])) / 6;
+  geos.set(id, { id, positions, geometry, tris: positions.length / 9, volume: Math.abs(volume) });
+  return id;
+}
+/** Meshes that were only kept for undo have no normals until they are shown again. */
+export function awake(g: Geo): Geo { if (!g.geometry.getAttribute('normal')) g.geometry.computeVertexNormals(); return g; }
+/** Search tree for fast picking; `indirect` keeps triangle order intact, which painting relies on. */
+export function tree(g: Geo): MeshBVH {
+  awake(g);
+  return (g.geometry.boundsTree ??= new MeshBVH(g.geometry, { indirect: true } as never));
+}
+
+/** Forget meshes that nothing refers to any more; those only undo needs are cut down to their corner positions. */
+export function prune(live: Set<string>, asleep: Set<string>): void {
+  for (const [id, g] of geos) {
+    if (live.has(id)) continue;
+    g.geometry.dispose(); g.geometry.boundsTree = undefined; g.geometry.deleteAttribute('normal'); forget(g.positions);
+    if (!asleep.has(id)) geos.delete(id);
+  }
+}
+
+/** Shift all parts of an imported object so its bounding box is centred on the origin. */
+export function centre(o: ImportedObject): { size: THREE.Vector3; mid: THREE.Vector3 } {
+  const b = new THREE.Box3(), v = new THREE.Vector3();
+  for (const p of o.parts) for (let i = 0; i < p.positions.length; i += 3) b.expandByPoint(v.set(p.positions[i], p.positions[i + 1], p.positions[i + 2]));
+  const mid = b.getCenter(new THREE.Vector3());
+  o.parts = o.parts.map((p) => {
+    const q = new Float32Array(p.positions.length);
+    for (let i = 0; i < q.length; i += 3) { q[i] = p.positions[i] - mid.x; q[i + 1] = p.positions[i + 1] - mid.y; q[i + 2] = p.positions[i + 2] - mid.z; }
+    return { ...p, positions: q };
+  });
+  return { size: b.getSize(new THREE.Vector3()), mid };
+}
+
+/** Exact world-space bounds of several meshes under one matrix. */
+export function bounds(ids: string[], m: THREE.Matrix4): THREE.Box3 {
+  const e = m.elements;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const id of ids) {
+    const p = geos.get(id)!.positions;
+    for (let i = 0; i < p.length; i += 3) {
+      const a = p[i], b = p[i + 1], c = p[i + 2];
+      const x = e[0] * a + e[4] * b + e[8] * c + e[12], y = e[1] * a + e[5] * b + e[9] * c + e[13], z = e[2] * a + e[6] * b + e[10] * c + e[14];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+  }
+  return new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+}
+
+/** Convex outline on the plate, mm, relative to the matrix translation. */
+export function footprint(ids: string[], m: THREE.Matrix4): { x: number; y: number }[] {
+  const e = m.elements;
+  // Extreme points in 64 directions bound the hull closely; only those need sorting.
+  const D = 64, best = new Float64Array(D).fill(-Infinity), pt = new Float64Array(D * 2);
+  const cs = Array.from({ length: D }, (_, k) => [Math.cos((k / D) * 2 * Math.PI), Math.sin((k / D) * 2 * Math.PI)]);
+  for (const id of ids) {
+    const p = geos.get(id)!.positions;
+    const step = p.length > 600000 ? 6 : 3;
+    for (let i = 0; i < p.length; i += step) {
+      const x = e[0] * p[i] + e[4] * p[i + 1] + e[8] * p[i + 2], y = e[1] * p[i] + e[5] * p[i + 1] + e[9] * p[i + 2];
+      for (let k = 0; k < D; k++) { const d = x * cs[k][0] + y * cs[k][1]; if (d > best[k]) { best[k] = d; pt[k * 2] = x; pt[k * 2 + 1] = y; } }
+    }
+  }
+  return convexHull(Array.from({ length: D }, (_, k) => ({ x: pt[k * 2], y: pt[k * 2 + 1] })));
+}
+
+/** Connected shells of a triangle soup (union-find over welded vertices). */
+export function shells(pos: Float32Array): Float32Array[] {
+  const n = pos.length / 9, key = new Map<string, number>(), root: number[] = [];
+  const find = (a: number): number => { while (root[a] !== a) { root[a] = root[root[a]]; a = root[a]; } return a; };
+  const first = new Int32Array(n);
+  for (let t = 0; t < n; t++) {
+    let r = -1;
+    for (let k = 0; k < 3; k++) {
+      const o = t * 9 + k * 3, s = `${Math.round(pos[o] * 1e4)},${Math.round(pos[o + 1] * 1e4)},${Math.round(pos[o + 2] * 1e4)}`;
+      let v = key.get(s);
+      if (v === undefined) { v = root.length; key.set(s, v); root.push(v); }
+      if (r < 0) { r = v; first[t] = v; } else root[find(v)] = find(r);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (let t = 0; t < n; t++) { const r = find(first[t]); (groups.get(r) ?? groups.set(r, []).get(r)!).push(t); }
+  return [...groups.values()].sort((a, b) => b.length - a.length).map((ts) => { const o = new Float32Array(ts.length * 9); ts.forEach((t, i) => o.set(pos.subarray(t * 9, t * 9 + 9), i * 9)); return o; });
+}

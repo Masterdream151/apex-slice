@@ -1,0 +1,364 @@
+import { Check, ChevronDown, Download, FileInput, FolderOpen, Home, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { createElement, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { addSample, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
+import { BASICS } from '../app/basics';
+import { addBasic } from '../app/combine';
+import { cancelSlice, slice } from '../app/slicer';
+import { removeText } from '../app/text';
+import { InlineTextEditor } from '../components/InlineTextEditor';
+import { boxOfObject, geos, get, redo, set, setCursor, setLayers, undo, useApp } from '../app/store';
+import { SAMPLES } from '../samples';
+import { Stage } from '../viewport/stage';
+import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
+import { PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
+import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
+import { Sidebar } from './Sidebar';
+
+/** A summit built from layers. */
+const Logo = () => (
+  <svg width="26" height="24" viewBox="0 0 26 24" aria-hidden><g strokeWidth="3.4" strokeLinecap="round"><path d="M12 3h2" stroke="#22e6ff" /><path d="M9 9h8" stroke="#22e6ff" /><path d="M6 15h14" stroke="#ff9f2e" /><path d="M3 21h20" stroke="#39ff88" /></g></svg>
+);
+
+function useSize(): { phone: boolean; wide: boolean } {
+  const read = () => ({ phone: window.innerWidth < 720, wide: window.innerWidth >= 1024 });
+  const [s, setS] = useState(read);
+  useEffect(() => { const f = (): void => setS((o) => { const n = read(); return n.phone === o.phone && n.wide === o.wide ? o : n; }); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  return s;
+}
+
+export function App() {
+  const { phone, wide } = useSize();
+  const sidebar = useApp((s) => s.sidebar), mode = useApp((s) => s.mode);
+  const stage = useRef<Stage | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const any = useRef<HTMLInputElement>(null), open = (): void => picker.current?.click(), openAny = (): void => any.current?.click();
+  useShortcuts(stage);
+
+  useEffect(() => { // files may be dropped anywhere
+    let depth = 0;
+    const has = (e: DragEvent): boolean => !!e.dataTransfer?.types.includes('Files');
+    const enter = (e: DragEvent): void => { if (has(e)) { depth++; setOver(true); e.preventDefault(); } };
+    const leave = (e: DragEvent): void => { if (has(e) && --depth <= 0) { depth = 0; setOver(false); } };
+    const overr = (e: DragEvent): void => { if (has(e)) e.preventDefault(); };
+    const drop = (e: DragEvent): void => { if (!has(e)) return; e.preventDefault(); depth = 0; setOver(false); void importFiles(Array.from(e.dataTransfer!.files)); };
+    window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave); window.addEventListener('dragover', overr); window.addEventListener('drop', drop);
+    return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave); window.removeEventListener('dragover', overr); window.removeEventListener('drop', drop); };
+  }, []);
+
+  return (
+    <div className="flex h-full flex-col pt-[env(safe-area-inset-top)]">
+      <TopBar phone={phone} open={open} openAny={openAny} />
+      <div className="relative flex min-h-0 flex-1">
+        <main className="relative min-w-0 flex-1 overflow-hidden">
+          <Viewport stage={stage} phone={phone} />
+          <Overlays phone={phone} stage={stage} open={openAny} />
+          <InlineTextEditor phone={phone} />
+          {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL or 3MF, several at once is fine</span></p></div>}
+          <Toasts phone={phone} />
+        </main>
+        {sidebar && wide && <div className="w-[348px] shrink-0"><Sidebar /></div>}
+        {sidebar && !wide && (
+          <>
+            <button type="button" aria-label="Close settings" className="absolute inset-0 z-30 bg-coal/60" onClick={() => set({ sidebar: false })} />
+            <div className={cx('absolute z-40 shadow-2xl shadow-black', phone ? 'inset-x-0 bottom-0 top-[8vh] overflow-hidden rounded-t-xl border-t border-line2' : 'inset-y-0 right-0 w-[348px]')}><Sidebar phone={phone} /></div>
+          </>
+        )}
+      </div>
+      <input ref={picker} type="file" multiple hidden aria-label="Import 3D files" accept={coarse ? undefined : '.stl,.3mf'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
+      <input ref={any} type="file" multiple hidden aria-label="Open a file" accept={coarse ? undefined : '.stl,.3mf,.obj,.gcode,.gco,.json,.ttf,.otf,.zip'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
+      <span className="sr-only" aria-live="polite">{mode === 'preview' ? 'Preview' : 'Prepare'} view</span>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                              */
+/* ------------------------------------------------------------------ */
+
+function TopBar({ phone, open, openAny }: { phone: boolean; open: () => void; openAny: () => void }) {
+  const drop = useApp((s) => s.autoDrop), full = useApp((s) => s.objects.length > 0), busy = useApp((s) => !!s.busy);
+  const mode = useApp((s) => s.mode), result = useApp((s) => s.result), printer = useApp((s) => s.printer), sidebar = useApp((s) => s.sidebar);
+  return (
+    <header className="z-20 flex h-[52px] shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+      <span className="flex items-center gap-2.5">{!phone && <Logo />}{!phone && <h1 className="text-[19px] font-semibold tracking-[-0.01em]">ApexSlice</h1>}</span>
+      <div className={cx('flex items-center gap-1.5', !phone && 'ml-3')}>
+        <span className="flex">
+          <Button onClick={open} title="Import STL or 3MF files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} />Import 3D</Button>
+          {!phone && (
+            <Menu width={272} trigger={(o, t) => <button type="button" aria-label="Import options" aria-expanded={o} onClick={t} className="grid h-8 w-7 place-items-center rounded-r-md border border-l-0 border-cyan/45 bg-cyan/10 text-cyan hover:bg-cyan/20 pointer-coarse:h-11 pointer-coarse:w-9"><ChevronDown size={14} /></button>}>
+              {(close) => (
+                <>
+                  <button type="button" role="menuitemcheckbox" aria-checked={drop} onClick={() => set({ autoDrop: !drop })} className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-raise pointer-coarse:py-2.5"><span className="w-[15px] shrink-0 text-cyan">{drop && <Check size={15} />}</span><span className="min-w-0"><span className="block">Drop to bed</span><span className="block text-[13px] text-faint">{drop ? 'Models land on the plate' : 'Models keep the height in the file'}</span></span></button>
+                  <span className="mx-1 my-1 block h-px bg-line" />
+                  <MenuItem icon={<FolderOpen size={15} />} note="OBJ, G-code, profile, fonts" onClick={() => { close(); openAny(); }}>Open another file type</MenuItem>
+                </>
+              )}
+            </Menu>
+          )}
+        </span>
+        <Menu width={272} trigger={(o, t) => <Button onClick={t} title="Shapes and samples" className={cx(o && '!border-line2', phone && '!px-3')}><Shapes size={16} /><span className={phone ? 'sr-only' : ''}>Shapes</span></Button>}>
+          {(close) => (
+            <>
+              <div className="grid grid-cols-4 gap-1 p-1"><Basics after={close} /></div>
+              <span className="mx-1 my-1 block h-px bg-line" />
+              {SAMPLES.map((s) => <MenuItem key={s.id} note={s.note} onClick={() => { close(); void addSample(s.id); }}>{s.name}</MenuItem>)}
+            </>
+          )}
+        </Menu>
+        {!phone && <Menu width={256} trigger={(o, t) => <Button onClick={t} className={o ? '!border-line2' : ''} title="Save the shapes on the plate"><Save size={16} />Save</Button>}>{(close) => <SaveItems close={close} />}</Menu>}
+        <Button tone="green" disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} />{phone ? 'STL' : 'Export STL'}</Button>
+      </div>
+      <span className="flex-1" />
+      {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
+      <span className="flex-1" />
+      <button type="button" title="Change printer" onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 max-w-[260px] truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
+      {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
+      {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
+      {phone ? <IconButton icon={<SlidersHorizontal size={19} />} label="Settings" on={sidebar} onClick={() => set({ sidebar: !sidebar })} />
+        : !sidebar && <Button onClick={() => set({ sidebar: true })}><PanelRightOpen size={16} />Settings</Button>}
+    </header>
+  );
+}
+const Basics = ({ after }: { after?: () => void }) => <>{BASICS.map(([k, l]) => <Button key={k} className="!px-0 text-[13px]" onClick={() => { after?.(); addBasic(k); }}>{l}</Button>)}</>;
+function switchMode(m: 'prepare' | 'preview'): void {
+  if (m === 'preview' && !get().result) { slice(); return; }
+  set({ mode: m, playing: false });
+}
+
+/* ------------------------------------------------------------------ */
+/* Viewport and overlays                                                */
+/* ------------------------------------------------------------------ */
+
+function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phone: boolean }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [fail, setFail] = useState(false);
+  const mode = useApp((s) => s.mode), any = useApp((s) => s.objects.length > 0);
+  useEffect(() => {
+    try { stage.current = new Stage(host.current!); } catch (e) { console.error(e); setFail(true); }
+    if (import.meta.env.DEV || location.hash === '#debug') Object.assign(window, { apex: { stage: stage.current, get, set, ...testing(stage.current) } });
+    return () => { stage.current?.dispose(); stage.current = null; };
+  }, [stage]);
+  useEffect(() => {
+    if (!any) stage.current?.setPadding(0, 0, 0, 40);
+    else if (phone) { // keep the part above whatever is stacked at the bottom
+      const f = (): void => stage.current?.setPadding(8, mode === 'preview' ? 88 : 8, mode === 'preview' ? 84 : 8, 12 + [...document.querySelectorAll<HTMLElement>('[data-dock]')].reduce((a, e) => a + e.offsetHeight + 12, 0));
+      const o = new ResizeObserver(f);
+      document.querySelectorAll('[data-dock]').forEach((e) => o.observe(e));
+      f();
+      return () => o.disconnect();
+    } else stage.current?.setPadding(mode === 'preview' ? 276 : 320, mode === 'preview' ? 100 : 20, 12, 84);
+  }, [mode, phone, any, stage]);
+  const n = useApp((s) => s.objects.length), had = useRef(0);
+  useEffect(() => { if (n && !had.current) stage.current?.home(true); had.current = n; }, [n, stage]);
+  return (
+    <div ref={host} className="absolute inset-0">
+      {fail && <p className="absolute inset-0 grid place-items-center p-8 text-center text-dim">This browser cannot start WebGL 2, which the 3D view needs. Turn on hardware acceleration or try another browser.</p>}
+    </div>
+  );
+}
+
+/** Helpers for automated tests, only reachable with #debug in the address. */
+const testing = (v: Stage | null) => ({
+  volume: (geo: string) => geos.get(geo)!.volume,
+  meshes: () => [...geos.values()].map((g) => [g.tris, !!g.geometry.boundsTree, !!g.geometry.getAttribute('normal')]),
+  box: (i: number) => { const b = boxOfObject(get().objects[i]); return b.getSize(new THREE.Vector3()).toArray(); },
+  screen: (x: number, y: number, z: number) => { const p = new THREE.Vector3(x, y, z).project(v!.cam), r = v!.canvas.getBoundingClientRect(); return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height]; },
+});
+
+function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObject<Stage | null>; open: () => void }) {
+  const mode = useApp((s) => s.mode), any = useApp((s) => s.objects.length > 0), code = useApp((s) => s.showCode), result = useApp((s) => s.result);
+  const preview = mode === 'preview' && !!result, typing = useApp((s) => !!s.text);
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col gap-3 p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+      <div className="flex min-h-0 flex-1 gap-3 [&>*]:min-h-0">
+        {!preview && any && !phone && (
+          <div className="flex min-h-0 min-w-0 gap-2">
+            <ToolRail />
+            <div className="flex min-h-0 flex-col justify-between gap-2"><ToolPanel /><PlatePanel /></div>
+          </div>
+        )}
+        {preview && !phone && <div className="flex min-h-0 flex-col gap-3"><Telemetry />{code && <div className="w-[420px] shrink-0"><CodeLines /></div>}</div>}
+        {preview && phone && <div className="min-w-0 flex-1"><Telemetry phone />{code && <div className="mt-2"><CodeLines rows={5} /></div>}</div>}
+        {!(preview && phone) && <span className="flex-1" />}
+        {!(preview && phone) && <ViewCube stage={stage} />}
+        {preview && <div className="flex min-h-0 flex-col gap-2"><div className="min-h-0 flex-1"><LayerRuler /></div><div className="pointer-events-auto rounded-md bg-panel"><Stops /></div></div>}
+      </div>
+      {!any && mode === 'prepare' && <Empty open={open} />}
+      {phone && !preview && any && <PhoneTools />}
+      <div data-dock className={cx('shrink-0', phone && typing && 'hidden')}><BottomBar phone={phone} /></div>
+    </div>
+  );
+}
+
+function PhoneTools() {
+  const typing = useApp((s) => !!s.text); // the text bar needs the space, and so does the keyboard
+  const [panel, setPanel] = useState<'tool' | 'plate' | null>(null);
+  return (
+    <div data-dock className={cx('flex flex-col gap-2', typing && 'hidden')}>
+      {panel === 'plate' && <PlatePanel phone />}
+      {panel === 'tool' && <ToolPanel phone />}
+      <ToolRail row onTool={(_, again) => setPanel(again && panel === 'tool' ? null : 'tool')}
+        extra={<IconButton icon={<Layers2 size={18} />} label="Objects and filaments" on={panel === 'plate'} onClick={() => setPanel(panel === 'plate' ? null : 'plate')} />} />
+    </div>
+  );
+}
+
+function Empty({ open }: { open: () => void }) {
+  return (
+    <div className="absolute inset-0 grid place-items-center p-4 pb-24">
+      <div className="card pointer-events-auto w-full max-w-[400px] p-5">
+        <h2 className="text-[20px] font-semibold leading-tight">{matchMedia('(pointer: coarse)').matches ? 'Add a model' : 'Drop a model on the plate'}</h2>
+        <p className="mt-1 text-dim">STL, OBJ or 3MF. Nothing leaves this device.</p>
+        <Button tone="cyan" className="mt-4 w-full" onClick={open}><FolderOpen size={16} />Open a file</Button>
+        <p className="mb-1.5 mt-4 text-dim">Or start from a simple shape</p>
+        <div className="grid grid-cols-4 gap-1.5"><Basics /></div>
+        <p className="mb-1.5 mt-4 text-dim">Or load a sample</p>
+        <div className="grid grid-cols-2 gap-1.5">{SAMPLES.map((s) => <Button key={s.id} className={s.id === 'cube' ? 'col-span-2' : ''} onClick={() => void addSample(s.id)}>{s.name}</Button>)}</div>
+      </div>
+    </div>
+  );
+}
+
+function BottomBar({ phone }: { phone: boolean }) {
+  const s = useApp();
+  const preview = s.mode === 'preview' && !!s.result;
+  if (s.job) return (
+    <div className="card pointer-events-auto flex shrink-0 items-center gap-3 p-2 pl-3">
+      <Loader2 size={18} className="shrink-0 animate-spin text-orange" />
+      <div className="min-w-0 flex-1">
+        <div className="flex justify-between gap-2"><span className="truncate">{s.job.stage}</span><span className="text-dim">{Math.round(s.job.f * 100)} %</span></div>
+        <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s.job.f * 100)} aria-label="Slicing" className="mt-1 h-1.5 overflow-hidden rounded-full bg-raise"><div className="h-full rounded-full bg-orange transition-[width] duration-100" style={{ width: `${Math.max(2, s.job.f * 100)}%` }} /></div>
+      </div>
+      <Button onClick={cancelSlice}><X size={15} />Cancel</Button>
+    </div>
+  );
+  const main = !preview || s.stale
+    ? <Button tone="orange" disabled={!s.objects.length || !!s.busy} onClick={slice} className="!h-10 !px-5 text-[16px] pointer-coarse:!h-12">{preview ? 'Slice again' : 'Slice plate'}</Button> : null;
+  const save = preview && !s.stale ? <Button tone="green" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
+  if (preview) return (
+    <div className="card pointer-events-auto shrink-0 p-2">
+      <div className="flex items-center gap-2"><Timeline />{!phone && (main ?? save)}</div>
+      <div className={cx('flex items-center gap-2 px-2 pt-1', phone && 'pt-2')}><div className="min-w-0 flex-1"><MoveReadout /></div></div>
+      {phone && <div className="mt-2 flex gap-2"><Button className="!h-12 flex-1" onClick={() => switchMode('prepare')}>Back to plate</Button><span className="flex flex-1 [&>button]:w-full">{main ?? save}</span></div>}
+    </div>
+  );
+  return (
+    <div className="card pointer-events-auto flex shrink-0 items-center gap-3 p-2 pl-3">
+      {s.busy ? <span className="flex h-10 items-center gap-2.5" role="status"><Loader2 size={18} className="animate-spin text-cyan" />{s.busy}</span> : <Summary />}
+      <span className="flex-1" />
+      {s.result && !s.stale && <Button onClick={() => switchMode('preview')} className="pointer-coarse:!h-12">Preview</Button>}
+      {main}
+    </div>
+  );
+}
+/** One line that says what Slice will do. */
+function Summary() {
+  const p = useApp((s) => s.process), f = useApp((s) => s.filaments), objects = useApp((s) => s.objects), stops = useApp((s) => s.events.length);
+  const used = [...new Set(objects.flatMap((o) => o.parts.map((q) => Math.min(q.slot, f.length - 1))))].sort();
+  return (
+    <button type="button" onClick={() => set({ sidebar: true, tab: 'process' })} className="min-w-0 text-left">
+      <span className="block truncate font-medium">{p.adaptive ? `${p.layerMin} to ${p.layerMax}` : p.layerHeight} mm layers, {p.vase ? 'vase mode' : `${p.infillDensity} % ${p.infillPattern}`}</span>
+      <span className="block truncate text-[13px] text-faint">{p.vase ? 1 : p.wallCount} {p.vase || p.wallCount === 1 ? 'wall' : 'walls'}, {p.support && !p.vase ? `${p.supportType} supports` : 'no supports'}{used.length ? `, ${used.map((i) => f[i]?.material).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}` : ''}{stops ? `, ${stops} stop${stops > 1 ? 's' : ''}` : ''}</span>
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* View cube                                                            */
+/* ------------------------------------------------------------------ */
+
+const AXES = [
+  { v: [1, 0, 0], c: '#ff5a67', l: 'X', view: 'right' }, { v: [0, 1, 0], c: '#39ff88', l: 'Y', view: 'back' }, { v: [0, 0, 1], c: '#6db8ff', l: 'Z', view: 'top' },
+  { v: [-1, 0, 0], c: '#ff5a67', l: '', view: 'left' }, { v: [0, -1, 0], c: '#39ff88', l: '', view: 'front' }, { v: [0, 0, -1], c: '#6db8ff', l: '', view: 'bottom' },
+] as const;
+function ViewCube({ stage }: { stage: React.RefObject<Stage | null> }) {
+  const [q, setQ] = useState(() => new THREE.Quaternion(0.45, 0.2, 0.3, 0.8));
+  useEffect(() => {
+    let raf = 0;
+    const s = stage.current;
+    if (!s) return;
+    setQ(s.quaternion.clone());
+    s.onCamera = (n) => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; setQ(n.clone()); }); };
+    return () => { cancelAnimationFrame(raf); s.onCamera = null; };
+  }, [stage]);
+  const inv = q.clone().invert();
+  const pts = AXES.map((a) => { const p = new THREE.Vector3(...a.v).applyQuaternion(inv); return { ...a, x: 40 + p.x * 28, y: 40 - p.y * 28, z: p.z }; }).sort((a, b) => a.z - b.z);
+  return (
+    <div className="pointer-events-auto flex h-fit flex-col items-center">
+      <svg width="80" height="80" viewBox="0 0 80 80" role="group" aria-label="View direction">
+        <circle cx="40" cy="40" r="39.5" fill="#141416" opacity="0.6" />
+        {pts.map((p) => (
+          <g key={p.view} role="button" tabIndex={0} aria-label={`${p.view} view`} className="cursor-pointer" onClick={() => stage.current?.view(p.view)} onKeyDown={(e) => { if (e.key === 'Enter') stage.current?.view(p.view); }} opacity={0.55 + 0.45 * ((p.z + 1) / 2)}>
+            <title>{p.view[0].toUpperCase() + p.view.slice(1)} view</title>
+            {p.l && <line x1="40" y1="40" x2={p.x} y2={p.y} stroke={p.c} strokeWidth="2" />}
+            <circle cx={p.x} cy={p.y} r={p.l ? 8 : 5.5} fill={p.l ? p.c : '#19191c'} stroke={p.c} strokeWidth="1.5" />
+            {p.l && <text x={p.x} y={p.y + 4} textAnchor="middle" fontSize="11" fontWeight="600" fill="#141416">{p.l}</text>}
+          </g>
+        ))}
+      </svg>
+      <IconButton size="sm" icon={<Home size={15} />} label="Fit view (0)" onClick={() => stage.current?.home()} />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Toasts and shortcuts                                                 */
+/* ------------------------------------------------------------------ */
+
+function Toasts({ phone }: { phone: boolean }) {
+  const list = useApp((s) => s.toasts);
+  return (
+    <div className={cx('pointer-events-none absolute left-1/2 z-50 flex w-[min(440px,calc(100%-24px))] -translate-x-1/2 flex-col gap-2', phone ? 'top-3' : 'bottom-28')} role="status">
+      {list.map((t) => (
+        <div key={t.id} className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line2 bg-raise px-3 py-2.5 shadow-xl shadow-black/50">
+          <span aria-hidden className="mt-[5px] size-2 shrink-0 rounded-full" style={{ background: { info: '#22e6ff', good: '#39ff88', warn: '#ff9f2e', bad: '#ff5a67' }[t.kind] }} />
+          <p className="min-w-0 flex-1 leading-snug">{t.text}</p>
+          <button type="button" aria-label="Dismiss" onClick={() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }))} className="text-faint hover:text-ink"><X size={15} /></button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function useShortcuts(stage: React.RefObject<Stage | null>): void {
+  useEffect(() => {
+    const key = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
+      const s = get(), k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      const run = (f: () => void): void => { e.preventDefault(); f(); };
+      if (mod) {
+        if (k === 'z') run(e.shiftKey ? redo : undo); else if (k === 'y') run(redo);
+        else if (k === 'd') run(() => cloneSelected()); else if (k === 'a') run(() => set({ selected: s.objects.map((o) => o.id) }));
+        else if (k === 's' && s.result) run(() => void exportGcode()); else if (k === 'r') return;
+        return;
+      }
+      if (k === '0' || k === 'home') return run(() => stage.current?.home());
+      if (k === '7') return run(() => stage.current?.view('top'));
+      if (k === '1') return run(() => stage.current?.view('front'));
+      if (k === '3') return run(() => stage.current?.view('right'));
+      if (k === 'tab' && t === document.body) return run(() => switchMode(s.mode === 'prepare' ? 'preview' : 'prepare'));
+      if (s.mode === 'preview' && s.result) {
+        const step = e.shiftKey ? 10 : 1;
+        if (k === 'arrowup') return run(() => setLayers(s.lo, s.hi + step));
+        if (k === 'arrowdown') return run(() => setLayers(Math.min(s.lo, Math.max(0, s.hi - step)), s.hi - step));
+        if (k === 'arrowright') return run(() => setCursor(Math.ceil(s.cursor) + step));
+        if (k === 'arrowleft') return run(() => setCursor(Math.ceil(s.cursor) - step));
+        if (k === ' ' && t.tagName !== 'BUTTON') return run(() => set({ playing: !s.playing }));
+        if (k === 'escape') return run(() => switchMode('prepare'));
+        return;
+      }
+      if (k === 'delete' || k === 'backspace') return run(s.text ? () => void removeText() : removeSelected);
+      if (k === 'escape') return run(s.text ? undo : () => set({ selected: [], tool: 'move' }));
+      if (k === 'a') return run(autoArrange);
+      if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
+      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text' } as const)[k as 'm'];
+      if (tool) run(() => set({ tool, selected: s.selected.length || !s.objects.length ? s.selected : [s.objects[0].id] }));
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [stage]);
+}
