@@ -1,19 +1,21 @@
 # ApexSlice
 
-![ApexSlice](public/preview.png)
+![ApexSlice](preview.png)
 
 A 3D printing slicer that runs entirely in the browser. React, TypeScript, Tailwind CSS and Three.js for the interface; all slicing happens in a Web Worker, so the viewport stays responsive.
 
 ## Run it
 
-The site is at **https://apexslice.com/**. Its finished files are on the `gh-pages` branch; the `index.html` there also works when saved and opened with a double-click, without internet.
+The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: the `index.html` there is the finished build, and it also works when saved and opened with a double-click, without internet. The source code is in `app/`.
 
 To change the code (Node 20.19 or newer):
 
 ```bash
+cd app
 npm install
 npm run dev      # development server
 npm run build    # type-check, then write one self-contained dist/index.html
+npm run site     # build, then update the live site files at the top of the repo
 npm test         # check the modelling tools, then slice the samples with many settings and check the G-code text
 ```
 
