@@ -40,6 +40,11 @@ export function Welcome({ first, close, pick }: { first: boolean; close: () => v
           <h3 className="text-[19px] font-semibold">Your files stay with you</h3>
           <p className="mt-2 text-[16px] leading-relaxed text-dim">Models open and slice on your own device and are never uploaded. Your plate and settings are saved in this browser only. Some fonts download from jsDelivr, a public font host, when you use them.</p>
         </section>
+
+        <section className="mt-7">
+          <h3 className="text-[19px] font-semibold">Contact</h3>
+          <p className="mt-2 text-[16px] leading-relaxed text-dim">Found a bug or have an idea? Email <a href="mailto:support@apexslice.com" className="text-cyan underline underline-offset-2 hover:brightness-110">support@apexslice.com</a>.</p>
+        </section>
       </div>
     </dialog>
   );

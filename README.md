@@ -4,6 +4,8 @@
 
 A 3D printing slicer that runs entirely in the browser. React, TypeScript, Tailwind CSS and Three.js for the interface; all slicing happens in a Web Worker, so the viewport stays responsive.
 
+Questions, bugs or ideas: **support@apexslice.com**
+
 ## Run it
 
 The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: the `index.html` there is the finished build, and it also works when saved and opened with a double-click, without internet. The source code is in `app/`.
