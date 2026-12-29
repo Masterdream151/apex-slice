@@ -5,7 +5,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 export const cx = (...a: (string | false | null | undefined)[]): string => a.filter(Boolean).join(' ');
 
 /** Two short rows side by side on phones, below each other in the narrow desktop panel. */
-export const PAIR = 'space-y-2 max-[719px]:grid max-[719px]:grid-cols-2 max-[719px]:gap-x-5 max-[719px]:space-y-0';
+export const PAIR = 'space-y-2';
 
 /** Tool or toolbar button with an icon. The label is spoken and shown as a tooltip. */
 export function IconButton({ icon, label, on, onClick, disabled, danger, className, size = 'md', tool }: {
@@ -108,14 +108,14 @@ export function Swatch({ color, size = 12, className }: { color: string; size?: 
 }
 
 /** Popover menu anchored to its trigger; closes on outside click or Escape. */
-export function Menu({ trigger, children, align = 'left', width = 220, float }: { trigger: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; /** centre above the trigger, outside any scrolling parent */ float?: boolean }) {
+export function Menu({ trigger, children, align = 'left', width = 220, float }: { trigger: (open: boolean, toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number; /** centre above or below the trigger, where there is room, outside any scrolling parent */ float?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const [spot, setSpot] = useState<{ left: number; bottom: number }>();
+  const [spot, setSpot] = useState<{ left: number; bottom?: number; top?: number }>();
   useEffect(() => {
     if (!open || !float || !ref.current) return;
     const r = ref.current.getBoundingClientRect();
-    setSpot({ left: Math.max(12, Math.min(window.innerWidth - width - 12, r.left + r.width / 2 - width / 2)), bottom: window.innerHeight - r.top + 10 });
+    setSpot({ left: Math.max(12, Math.min(window.innerWidth - width - 12, r.left + r.width / 2 - width / 2)), ...(r.top > window.innerHeight / 2 ? { bottom: window.innerHeight - r.top + 10 } : { top: r.bottom + 6 }) });
   }, [open, float, width]);
   useEffect(() => {
     if (!open) return;

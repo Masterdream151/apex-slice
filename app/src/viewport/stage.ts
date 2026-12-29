@@ -584,14 +584,15 @@ export class Stage implements View {
     }
     if (s.tool === 'flat') { this.hoverFlat(e); const m = this.flatHover; if (m) { layFlat(m.userData.object, m.userData.facet.normal); return; } }
     if (s.tool === 'move' && s.mode === 'prepare' && p.id && !p.add && this.text.openAt(this.pick(e), true)) { if (s.objects.find((o) => o.id === p.id)?.parts.find((q) => q.id === p.part)?.text) set({ part: p.part }); return; } // tapping a text edits it
-    if (p.add && p.id) set({ part: null, selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
+    if (p.add && p.id) set({ part: null, menu: true, selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
     else if (p.id) this.select(p.id, p.part);
-    else if (s.selected.length && s.tool !== 'paint') set({ selected: [], part: null });
+    else if (s.selected.length && s.tool !== 'paint') set({ selected: [], part: null, menu: false });
   };
 
   /** A click picks the piece that was hit; an object of one piece is picked as a whole. */
   private select(id: string, piece: string | null): void {
     const s = get(), part = (s.objects.find((o) => o.id === id)?.parts.length ?? 1) > 1 ? piece : null;
+    if (!s.menu) set({ menu: true, ...(s.tool === 'move' ? { side: 'plate' as const } : {}) });
     if (s.selected.length !== 1 || s.selected[0] !== id || s.part !== part) set({ selected: [id], part });
   }
   private hoverFlat(e: PointerEvent): void {

@@ -49,6 +49,14 @@ option { background: #222226; color: #ededf2; }
 .scroll::-webkit-scrollbar-thumb { background: #3c3c43; border-radius: 9px; border: 2px solid var(--color-panel); }
 
 .card { background: color-mix(in srgb, var(--color-panel) 94%, transparent); border: 1px solid var(--color-line); border-radius: 8px; }
+/* the left menu: half see-through, so the model shows behind it; brighter text keeps it readable */
+.see {
+  background: color-mix(in srgb, var(--color-panel) 50%, transparent);
+  border-color: rgb(255 255 255 / .16);
+  --color-faint: #c3c3cd; --color-dim: #dcdce3; --color-line: rgb(255 255 255 / .16); --color-line2: rgb(255 255 255 / .34);
+  text-shadow: 0 0 3px rgb(0 0 0 / .9), 0 1px 2px rgb(0 0 0 / .8);
+}
+.see .field { background: color-mix(in srgb, var(--color-coal) 50%, transparent); }
 .field {
   background: var(--color-coal); border: 1px solid var(--color-line); border-radius: 5px; height: 30px;
   transition: border-color .12s;

@@ -38,7 +38,7 @@ export function ToolRail({ row, onTool, extra }: { row?: boolean; onTool?: (t: T
   useEffect(() => { if (row) bar.current?.querySelector('[aria-pressed="true"][data-tool]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }, [row, tool]);
   const back = <IconButton icon={<Undo2 size={18} />} label="Undo (Ctrl Z)" disabled={!past || busy} onClick={undo} />, forth = <IconButton icon={<Redo2 size={18} />} label="Redo (Ctrl Y)" disabled={!future || busy} onClick={redo} />;
   const bin = <IconButton icon={<Trash2 size={18} />} label="Delete (Del)" danger className="!text-red" disabled={!any || busy} onClick={removeSelected} />;
-  const tools = TOOLS.map((g, k) => [k ? rule(`r${k}`) : null, ...g.map(([t, l, i]) => <IconButton key={t} tool icon={i} label={l} on={tool === t} disabled={!any || busy} onClick={() => { onTool?.(t, tool === t); set({ tool: t }); if (!get().selected.length && get().objects.length) set({ selected: [get().objects[0].id] }); }} />)]);
+  const tools = TOOLS.map((g, k) => [k ? rule(`r${k}`) : null, ...g.map(([t, l, i]) => <IconButton key={t} tool icon={i} label={l} on={tool === t} disabled={!any || busy} onClick={() => { onTool?.(t, tool === t); set({ tool: t, ...(row ? {} : { menu: true }) }); if (!get().selected.length && get().objects.length) set({ selected: [get().objects[0].id] }); }} />)]);
   if (row) return ( // undo stays in reach while the tools scroll
     <div className="card pointer-events-auto flex items-center gap-0.5 p-1" role="toolbar" aria-label="Tools">
       {extra}{bin}{back}{future > 0 && forth}{rule('h')}
@@ -46,7 +46,7 @@ export function ToolRail({ row, onTool, extra }: { row?: boolean; onTool?: (t: T
     </div>
   );
   return (
-    <div className="card pointer-events-auto flex h-fit flex-col gap-0.5 p-1 [@media(max-height:800px)]:[&_button]:size-[30px] [@media(max-height:640px)]:[&_button]:!size-[24px]" role="toolbar" aria-label="Tools" aria-orientation="vertical">
+    <div className="card see pointer-events-auto flex h-fit flex-col gap-0.5 p-1 [@media(max-height:800px)]:[&_button]:size-[30px] [@media(max-height:640px)]:[&_button]:!size-[24px]" role="toolbar" aria-label="Tools" aria-orientation="vertical">
       {tools}{rule('h')}{back}{forth}{rule('d')}{bin}
     </div>
   );
@@ -147,7 +147,7 @@ export function ToolPanel({ phone }: { phone?: boolean }) {
   if (!s.objects.length) return null;
   const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint filaments', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text' }[s.tool];
   return (
-    <div className={cx('card scroll pointer-events-auto p-3', phone ? 'max-h-[46dvh] w-full' : 'min-h-0 w-[248px]')}>
+    <div className={cx('card see scroll pointer-events-auto p-3', phone ? 'max-h-full w-full' : 'min-h-0 w-[248px]')}>
       <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
       {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
         : one && s.tool === 'move' ? <PartMove {...one} /> : one && s.tool === 'rotate' ? <PartTurn {...one} /> : one && s.tool === 'scale' ? <PartScale {...one} />
@@ -304,7 +304,7 @@ export function PlatePanel({ phone }: { phone?: boolean }) {
   if (!objects.length) return null;
   const one = sel.length === 1 ? objects.find((o) => o.id === sel[0]) : null, part = useApp((s) => s.part), piece = pickedPart({ objects, selected: sel, part });
   return (
-    <div className={cx('card pointer-events-auto flex flex-col', phone ? 'max-h-[min(52vh,460px)] w-full' : 'max-h-[min(66vh,600px)] min-h-9 w-[248px] shrink-[60] overflow-hidden')}>
+    <div className={cx('card see pointer-events-auto flex flex-col', phone ? 'max-h-full w-full' : 'max-h-[min(66vh,600px)] min-h-9 w-[248px] shrink-[60] overflow-hidden')}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-9 shrink-0 items-center gap-1.5 px-3 font-semibold pointer-coarse:h-11">
         {open ? <ChevronDown size={15} className="text-faint" /> : <ChevronRight size={15} className="text-faint" />}{objects.length} {objects.length > 1 ? 'objects' : 'object'} on plate
       </button>
@@ -407,20 +407,5 @@ function Filaments({ piece, onPick }: { piece: ScenePart; onPick: (slot: number)
       </label>
       {others > 0 && <p className="text-[13px] leading-snug text-faint">T{at} also colors {others} other {others > 1 ? 'pieces' : 'piece'}. Pick another T to change only this one.</p>}
     </div>
-  );
-}
-/** Phones: what is picked, in one line above the tools. */
-export function PickedBar({ open, onOpen }: { open: boolean; onOpen: () => void }) {
-  const objects = useApp((s) => s.objects), sel = useApp((s) => s.selected), part = useApp((s) => s.part), fil = useApp((s) => s.filaments);
-  const one = pickedPart({ objects, selected: sel, part }), o = sel.length === 1 ? objects.find((q) => q.id === sel[0]) : undefined;
-  if (!o || open || (o.parts.length < 2)) return null;
-  const f = one && fil[Math.min(one.p.slot, fil.length - 1)];
-  return (
-    <button type="button" onClick={onOpen} className="card pointer-events-auto flex h-11 w-full items-center gap-2.5 px-3 text-left">
-      {f ? <Swatch color={f.color} size={18} /> : <Box size={17} className="text-faint" />}
-      <span className="min-w-0 flex-1 truncate font-medium">{one ? one.p.name : o.name}</span>
-      <span className="shrink-0 text-[13px] text-faint">{one ? `T${Math.min(one.p.slot, fil.length - 1)} ${f!.material}` : `${o.parts.length} pieces`}</span>
-      <ChevronRight size={16} className="shrink-0 -rotate-90 text-faint" />
-    </button>
   );
 }

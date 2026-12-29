@@ -143,7 +143,7 @@ export function DetailPanel() {
         {SHAPES.map(([k, l, i]) => <button key={k} type="button" role="tab" title={l} aria-label={l} aria-selected={d.shape === k} onClick={() => put({ shape: k, ...(k === 'picture' ? (d.shape === 'picture' ? {} : { act: 'raise' as const, through: false }) : d.shape === 'picture' || d.shape === 'screw' ? { act: 'cut' as const, through: true } : {}) })} className={cx('grid h-8 flex-1 place-items-center rounded pointer-coarse:h-11', d.shape === k ? 'bg-raise text-ink' : 'text-dim hover:text-ink')}>{i}</button>)}
       </div>
       {d.shape === 'screw' && (
-        <div className="space-y-2 max-[719px]:grid max-[719px]:grid-cols-[2fr_3fr] max-[719px]:gap-x-4 max-[719px]:space-y-0">
+        <div className="space-y-2">
           <Line label="Thread" id="d-screw"><Select id="d-screw" className="w-[92px]" value={d.screw} options={Object.keys(SCREWS).map((k) => [k as ScrewSize, k] as const)} onChange={(screw) => put({ screw })} /></Line>
           <Line label="Type" id="d-head"><Select id="d-head" className="w-[150px]" value={d.head} options={HEADS} onChange={(head) => put({ head })} /></Line>
         </div>

@@ -100,6 +100,10 @@ export interface State {
   myPrinters: Printer[]; myFilaments: Filament[]; myProcesses: Process[];
 
   mode: Mode; tool: Tool;
+  /** the menu at the left is out: a click on the model brings it, its arrow or a click beside the model puts it away */
+  menu: boolean;
+  /** phones have room for one half of it: the tool's settings or the list of pieces */
+  side: 'tool' | 'plate';
   /** right sidebar open (desktop) / settings sheet open (phone) */
   sidebar: boolean;
   tab: 'process' | 'filament' | 'printer';
@@ -167,7 +171,7 @@ function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.ge
 export const useApp = create<State>()(() => ({
   objects: [], selected: [], part: null, past: [], future: [],
   ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
-  mode: 'prepare', tool: 'move', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
+  mode: 'prepare', tool: 'move', menu: false, side: 'plate', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
   snap: true, autoDrop: true, uniform: true, showOverhangs: false, clearance: 6,
   brush: { slot: 1, kind: 'fill', radius: 3, angle: 25 },
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,

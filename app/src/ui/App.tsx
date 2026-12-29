@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
 import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { addSample, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
@@ -12,7 +12,7 @@ import { boxOfPart } from '../app/parts';
 import { SAMPLES } from '../samples';
 import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
-import { PickedBar, PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
+import { PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
 import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
 import { Logo } from './Logo';
 import { Sidebar } from './Sidebar';
@@ -157,7 +157,7 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
       document.querySelectorAll('[data-dock]').forEach((e) => o.observe(e));
       f();
       return () => o.disconnect();
-    } else stage.current?.setPadding(mode === 'preview' ? 276 : 320, mode === 'preview' ? 100 : 20, 12, 84);
+    } else stage.current?.setPadding(mode === 'preview' ? 276 : 200, mode === 'preview' ? 100 : 20, 12, 84);
   }, [mode, phone, any, stage]);
   const n = useApp((s) => s.objects.length), had = useRef(0);
   useEffect(() => { if (n && !had.current) stage.current?.home(true); had.current = n; }, [n, stage]);
@@ -183,10 +183,10 @@ function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObje
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col gap-3 p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       <div className="flex min-h-0 flex-1 gap-3 [&>*]:min-h-0">
-        {!preview && any && !phone && (
+        {!preview && any && (
           <div className="flex min-h-0 min-w-0 gap-2">
-            <ToolRail />
-            <div className="flex min-h-0 flex-col justify-between gap-2"><ToolPanel /><PlatePanel /></div>
+            {!phone && <div className="relative z-10 h-full"><ToolRail /></div>}
+            <SideMenu phone={phone} />
           </div>
         )}
         {preview && !phone && <div className="flex min-h-0 flex-col gap-3"><Telemetry />{code && <div className="w-[420px] shrink-0"><CodeLines /></div>}</div>}
@@ -202,19 +202,29 @@ function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObje
   );
 }
 
-function PhoneTools() {
-  const typing = useApp((s) => !!s.text); // the text bar needs the space, and so does the keyboard
-  const [panel, setPanel] = useState<'tool' | 'plate' | null>(null);
-  // A file with several pieces shows them right away.
-  const pieces = useApp((s) => s.objects.reduce((a, o) => a + (o.parts.length > 1 ? 1 : 0), 0)), before = useRef(0);
-  useEffect(() => { if (pieces > before.current) setPanel('plate'); before.current = pieces; }, [pieces]);
+/** The menu at the left. It slides in when something is clicked, and its arrow slides it back into the edge. */
+function SideMenu({ phone }: { phone: boolean }) {
+  const menu = useApp((s) => s.menu), side = useApp((s) => s.side), tool = useApp((s) => s.tool), typing = useApp((s) => !!s.text), was = useRef(tool);
+  useEffect(() => { if (tool !== was.current && tool !== 'move' && !phone) set({ menu: true }); was.current = tool; }, [tool, phone]); // a tool's settings are in here
   return (
-    <div data-dock className={cx('flex flex-col gap-2', typing && 'hidden')}>
-      <PickedBar open={panel !== null} onOpen={() => setPanel('plate')} />
-      {panel === 'plate' && <PlatePanel phone />}
-      {panel === 'tool' && <ToolPanel phone />}
-      <ToolRail row onTool={(_, again) => setPanel(again && panel === 'tool' ? null : 'tool')}
-        extra={<IconButton icon={<Layers2 size={18} />} label="Objects and filaments" on={panel === 'plate'} onClick={() => setPanel(panel === 'plate' ? null : 'plate')} />} />
+    <div data-menu={menu ? 'open' : 'closed'} className={cx('relative flex min-h-0 w-[248px] max-w-[64vw] shrink-0 flex-col transition-[translate] duration-250 ease-out', phone && typing && 'hidden')} style={{ translate: menu ? 'none' : phone ? 'calc(-100% - 13px)' : 'calc(-100% - 9px)' }}>
+      <div inert={!menu} className={cx('flex min-h-0 flex-1 flex-col justify-between gap-2 transition-[opacity,visibility] duration-250', !menu && 'invisible opacity-0')}>
+        {phone ? side === 'plate' ? <PlatePanel phone /> : <ToolPanel phone /> : <><ToolPanel /><PlatePanel /></>}
+      </div>
+      <button type="button" aria-expanded={menu} aria-label={menu ? 'Hide the menu' : 'Show the menu'} title={menu ? 'Hide the menu' : 'Show the menu'} onClick={() => set({ menu: !menu })}
+        className="card see pointer-events-auto absolute left-full top-3 -ml-px grid h-14 w-7 place-items-center !rounded-l-none text-ink hover:text-cyan pointer-coarse:h-16 pointer-coarse:w-9">
+        {menu ? <ChevronLeft size={20} /> : <ChevronRight size={20} />}
+      </button>
+    </div>
+  );
+}
+function PhoneTools() {
+  const typing = useApp((s) => !!s.text), menu = useApp((s) => s.menu), side = useApp((s) => s.side); // the text bar needs the space, and so does the keyboard
+  const show = (k: 'tool' | 'plate', again = true): void => set({ side: k, menu: !(again && menu && side === k) });
+  return (
+    <div data-dock className={cx(typing && 'hidden')}>
+      <ToolRail row onTool={(_, again) => show('tool', again)}
+        extra={<IconButton icon={<Layers2 size={18} />} label="Objects and filaments" on={menu && side === 'plate'} onClick={() => show('plate')} />} />
     </div>
   );
 }
@@ -365,7 +375,7 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
         return;
       }
       if (k === 'delete' || k === 'backspace') return run(s.text ? () => void removeText() : removeSelected);
-      if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move' }));
+      if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move', menu: false }));
       if (k === 'a') return run(autoArrange);
       if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
       const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text' } as const)[k as 'm'];
