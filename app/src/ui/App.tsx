@@ -12,7 +12,7 @@ import { boxOfPart } from '../app/parts';
 import { SAMPLES } from '../samples';
 import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
-import { PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
+import { BackForward, PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
 import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
 import { Logo } from './Logo';
 import { Sidebar } from './Sidebar';
@@ -69,7 +69,7 @@ export function App() {
         {sidebar && !wide && (
           <>
             <button type="button" aria-label="Close settings" className="absolute inset-0 z-30 bg-coal/60" onClick={() => set({ sidebar: false })} />
-            <div className={cx('absolute z-40 shadow-2xl shadow-black', phone ? 'inset-x-0 bottom-0 top-[8vh] overflow-hidden rounded-t-xl border-t border-line2' : 'inset-y-0 right-0 w-[348px]')}><Sidebar phone={phone} /></div>
+            <div className={cx('absolute z-40 shadow-2xl shadow-black', phone ? 'inset-x-0 bottom-0 top-[8vh] overflow-hidden rounded-t-xl border-t border-line2' : 'inset-y-0 right-0 w-[348px]')}><Sidebar phone={phone} about={() => { set({ sidebar: false }); setIntro('about'); }} /></div>
           </>
         )}
       </div>
@@ -89,9 +89,9 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
   const drop = useApp((s) => s.autoDrop), full = useApp((s) => s.objects.length > 0), busy = useApp((s) => !!s.busy);
   const mode = useApp((s) => s.mode), result = useApp((s) => s.result), printer = useApp((s) => s.printer), sidebar = useApp((s) => s.sidebar);
   return (
-    <header className="z-20 flex h-[52px] shrink-0 items-center gap-2 max-[389px]:gap-0 border-b border-line bg-panel px-3 max-[389px]:px-2">
-      <span className="flex items-center gap-2.5">{!phone && <Logo />}{!phone && <h1 className="text-[19px] font-semibold tracking-[-0.01em]">ApexSlice</h1>}</span>
-      <div className={cx('flex items-center gap-1.5', !phone && 'ml-3')}>
+    <header className={cx('z-20 flex h-[52px] shrink-0 items-center border-b border-line bg-panel', phone ? 'gap-0 px-1.5' : 'gap-2 px-3')}>
+      {!phone && <span className="flex items-center gap-2.5"><Logo /><h1 className="text-[19px] font-semibold tracking-[-0.01em] max-[1023px]:sr-only">ApexSlice</h1></span>}
+      <div className={cx('flex items-center', phone ? 'gap-1' : 'ml-3 gap-1.5')}>
         <span className="flex">
           <Button onClick={open} title="Import STL or 3MF files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} />Import 3D</Button>
           {!phone && (
@@ -106,7 +106,7 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
             </Menu>
           )}
         </span>
-        <Menu width={272} trigger={(o, t) => <Button onClick={t} title="Shapes and samples" className={cx(o && '!border-line2', phone && '!px-3')}><Shapes size={16} /><span className={phone ? 'sr-only' : ''}>Shapes</span></Button>}>
+        <Menu width={272} trigger={(o, t) => <Button onClick={t} title="Shapes and samples" className={cx(o && '!border-line2', phone && '!px-3')}><Shapes size={16} /><span className={phone ? 'sr-only' : 'max-[1023px]:sr-only'}>Shapes</span></Button>}>
           {(close) => (
             <>
               <div className="grid grid-cols-4 gap-1 p-1"><Basics after={close} /></div>
@@ -115,18 +115,20 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
             </>
           )}
         </Menu>
-        {!phone && <Menu width={256} trigger={(o, t) => <Button onClick={t} className={o ? '!border-line2' : ''} title="Save the shapes on the plate"><Save size={16} />Save</Button>}>{(close) => <SaveItems close={close} />}</Menu>}
-        <Button disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} />{phone ? 'STL' : 'Export STL'}</Button>
+        {!phone && <Menu width={256} trigger={(o, t) => <Button onClick={t} className={o ? '!border-line2' : ''} title="Save the shapes on the plate"><Save size={16} /><span className="max-[1023px]:sr-only">Save</span></Button>}>{(close) => <SaveItems close={close} />}</Menu>}
+        <Button disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} className={phone ? 'max-[389px]:hidden' : ''} />{phone ? 'STL' : <><span className="max-[1023px]:sr-only">Export </span>STL</>}</Button>
+        {!phone && <BackForward words={window.innerWidth >= 1180} />}
       </div>
       <span className="flex-1" />
       {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
       <span className="flex-1" />
       <button type="button" title="Change printer" onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 max-w-[260px] truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
-      <IconButton icon={<Info size={18} />} label="About ApexSlice" onClick={about} />
+      {!phone && <IconButton icon={<Info size={18} />} label="About ApexSlice" onClick={about} />}
       {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
       {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
+      {phone && <BackForward />}
       {phone ? <IconButton icon={<SlidersHorizontal size={19} />} label="Settings" on={sidebar} onClick={() => set({ sidebar: !sidebar })} />
-        : !sidebar && <Button onClick={() => set({ sidebar: true })}><PanelRightOpen size={16} />Settings</Button>}
+        : !sidebar && <Button onClick={() => set({ sidebar: true })}><PanelRightOpen size={16} /><span className="max-[1023px]:sr-only">Settings</span></Button>}
     </header>
   );
 }

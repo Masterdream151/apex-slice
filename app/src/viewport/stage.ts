@@ -16,7 +16,9 @@ import { boxOfPart, transformPart } from '../app/parts';
 import { buildBed, buildNozzle, disposeTree } from './bed';
 import { DetailTool } from './detailtool';
 import { EdgeTool } from './edgetool';
-import { FaceTool, PartMesh, Tool3D, View } from './facetool';
+import { FaceTool, PartMesh, spotOf, Tool3D, View } from './facetool';
+import { targetAt } from '../hooks/useTextSelection';
+import { lettersAt, type Target } from '../app/text';
 import { facetMesh, hullFacets } from './flat';
 import { PlaneTool } from './planetool';
 import { TextTool } from './texttool';
@@ -85,7 +87,7 @@ export class Stage implements View {
     this.canvas.addEventListener('pointerleave', () => { this.brushRing.visible = false; if (!this.shaping) this.tool?.hover(-1e5, -1e5); this.invalidate(); });
 
     this.orbit = new OrbitControls(this.cam, this.canvas);
-    this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.14; this.orbit.screenSpacePanning = true;
+    this.orbit.enableDamping = true; this.orbit.dampingFactor = 0.14; this.orbit.screenSpacePanning = true; this.orbit.zoomToCursor = true;
     this.orbit.minDistance = 6; this.orbit.maxDistance = 2500; this.orbit.maxPolarAngle = Math.PI * 0.98;
     this.orbit.addEventListener('change', () => { this.invalidate(); this.onCamera?.(this.cam.quaternion); });
     this.orbit.addEventListener('start', () => { this.fly = null; });
@@ -93,6 +95,8 @@ export class Stage implements View {
     this.gizmo = new TransformControls(this.cam, this.canvas);
     this.gizmo.setSize(matchMedia('(pointer: coarse)').matches ? 1.15 : 0.85);
     this.gizmo.setColors(0xff5a67, 0x39ff88, 0x4aa8ff, 0x22e6ff);
+    // No free-floating middle handle: it moved the print up and down with the view, which nobody meant to do.
+    { const g = (this.gizmo as unknown as { _gizmo: { gizmo: Record<string, THREE.Object3D>; picker: Record<string, THREE.Object3D> } })._gizmo; for (const q of [g.gizmo.translate, g.picker.translate]) for (const c of q.children.filter((k) => k.name === 'XYZ')) q.remove(c); }
     this.gizmo.addEventListener('change', () => this.invalidate());
     this.gizmo.addEventListener('dragging-changed', (e) => { this.orbit.enabled = !e.value; if (e.value) this.beginGizmo(); else this.endGizmo(); });
     this.gizmo.addEventListener('objectChange', () => this.applyGizmo());
@@ -110,6 +114,8 @@ export class Stage implements View {
     this.shapers = { face, edge, stretch, cut, detail, text };
     this.text = text;
     hooks.text = (v) => text.apply(v);
+    hooks.letters = (o, p) => this.spotOn(o, p);
+    hooks.rewrite = (q) => { text.rewrite(q, get().tool !== 'text'); };
     hooks.edge = (v) => inTurn(() => edge.apply(v));
     hooks.detail = (v) => inTurn(() => detail.apply(v));
     hooks.face = (v) => inTurn(() => face.apply(v));
@@ -131,7 +137,7 @@ export class Stage implements View {
   dispose(): void {
     cancelAnimationFrame(this.raf); this.stop(); this.ro.disconnect(); this.orbit.dispose(); this.gizmo.dispose(); this.paths.dispose(); disposeTree(this.bed);
     this.renderer.dispose(); this.canvas.remove();
-    delete hooks.thumbnail; delete hooks.fit; delete hooks.face; delete hooks.plane; delete hooks.detail; delete hooks.edge; delete hooks.text;
+    delete hooks.thumbnail; delete hooks.fit; delete hooks.face; delete hooks.plane; delete hooks.detail; delete hooks.edge; delete hooks.text; delete hooks.letters; delete hooks.rewrite;
     this.note.remove(); this.text.dispose();
   }
   invalidate(): void { this.dirty = true; }
@@ -193,10 +199,24 @@ export class Stage implements View {
       if (f.s >= 1) this.fly = null;
     }
     this.orbit.update(dt);
+    this.turnAbout();
     const s = get();
     if (s.playing && s.result) this.play(s, dt);
     if (this.dirty) this.draw();
   }
+  /** the point the view turns about: what was grabbed, or the middle of the print */
+  private pin: THREE.Vector3 | null = null;
+  private was = { q: new THREE.Quaternion(), p: new THREE.Vector3(), d: 0 };
+  /** The camera control only turns about its own target; shift the picture so that `pin` stays where it is. */
+  private turnAbout(): void {
+    const c = this.cam, w = this.was, d = c.position.distanceTo(this.orbit.target);
+    if (this.pin && !this.fly && 1 - Math.abs(c.quaternion.dot(w.q)) > 1e-10 && Math.abs(d - w.d) < d * 1e-5) {
+      const seen = this.pin.clone().sub(w.p).applyQuaternion(w.q.clone().invert());
+      if (seen.z < 0) { const by = this.pin.clone().sub(seen.applyQuaternion(c.quaternion)).sub(c.position); c.position.add(by); this.orbit.target.add(by); c.updateMatrixWorld(); this.dirty = true; }
+    }
+    w.q.copy(c.quaternion); w.p.copy(c.position); w.d = d;
+  }
+  private middle(): THREE.Vector3 | null { const s = get(), b = new THREE.Box3(), sel = s.objects.filter((o) => s.selected.includes(o.id)); for (const o of sel.length ? sel : s.objects) b.union(boxOfObject(o)); return b.isEmpty() ? null : b.getCenter(new THREE.Vector3()); }
   private draw(): void {
     this.dirty = false;
     this.rig.quaternion.copy(this.cam.quaternion);
@@ -382,7 +402,8 @@ export class Stage implements View {
 
   private syncTools(s: State): void {
     const shaper = s.mode === 'prepare' ? this.shapers[s.tool] ?? null : null;
-    if (shaper !== this.tool) { this.tool?.leave(); this.tool = shaper; if (shaper) { this.gizmo.detach(); shaper.enter(); shaper.sync(s, null); } }
+    const g = this.gizmo as unknown as { showXY: boolean; showYZ: boolean; showXZ: boolean };
+    if (shaper !== this.tool) { this.tool?.leave(); this.tool = shaper; if (shaper) { this.gizmo.detach(); g.showYZ = g.showXZ = true; shaper.enter(); shaper.sync(s, null); } }
     if (shaper) { disposeTree(this.flats); this.flats.clear(); this.flatHover = null; return; }
     const one = s.mode === 'prepare' && s.selected.length > 0;
     const mode = s.tool === 'move' ? 'translate' : s.tool === 'rotate' ? 'rotate' : s.tool === 'scale' ? 'scale' : null;
@@ -396,7 +417,9 @@ export class Stage implements View {
     this.placePivot(s);
     this.gizmo.setMode(mode);
     this.gizmo.setSpace(mode === 'scale' ? 'local' : 'world');
-    this.gizmo.showZ = true;
+    // What rests on the bed slides over it; lifting it would only make it drop back.
+    g.showYZ = g.showXZ = mode !== 'translate';
+    this.gizmo.showZ = mode !== 'translate' || !s.autoDrop || !!pickedPart(s);
     this.gizmo.attach(this.pivot);
   }
   private placePivot(s: State): void {
@@ -485,7 +508,17 @@ export class Stage implements View {
   /* ---------------------------------------------------------------- */
 
   private ray = new THREE.Raycaster();
-  private press: { x: number; y: number; id: string | null; part: string | null; hit: THREE.Vector3 | null; moved: boolean; drag: boolean; add: boolean } | null = null;
+  private press: { x: number; y: number; id: string | null; part: string | null; hit: THREE.Vector3 | null; moved: boolean; drag: boolean; add: boolean; /** seen almost edge on, the bed gives no hold: go by the screen instead */ low: boolean; far: number; box: THREE.Box3 | null } | null = null;
+  private fingers = new Set<number>();
+  private lead = -1;
+  private downAt = { t: 0, x: 0, y: 0, far: 0 };
+  /** Drop a move that only just began, as if it had not. */
+  private letGo(): void {
+    this.start = null; this.press = null;
+    if (this.gizmo.dragging) (this.gizmo as unknown as { pointerUp(p: null): void }).pointerUp(null);
+    this.dragging = false; this.orbit.enabled = true;
+    this.sync(get(), null);
+  }
   private stroke: { object: string; part: ScenePart; mesh: PartMesh; skin: Skin; paint: Uint8Array; x: number; y: number } | null = null;
 
   private aim(x: number, y: number): void {
@@ -493,12 +526,24 @@ export class Stage implements View {
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
     (this.ray as unknown as { firstHitOnly: boolean }).firstHitOnly = true;
   }
-  pickAt(x: number, y: number): THREE.Intersection | null { this.aim(x, y); return this.ray.intersectObject(this.models, true).find((h) => h.object.visible) ?? null; }
+  pickAt(x: number, y: number): THREE.Intersection | null { this.aim(x, y); const l = this.ray.intersectObject(this.models, true).filter((h) => h.object.visible), size = (h: THREE.Intersection): number => (h.object as PartMesh).geometry.boundingSphere?.radius ?? 0; return l.filter((h) => h.distance - l[0].distance < 0.02).sort((a, b) => size(a) - size(b))[0] ?? null; } // flush lettering lies in the same plane as the part around it: take the smaller one
   private pick(e: PointerEvent): THREE.Intersection | null { return this.pickAt(e.clientX, e.clientY); }
 
   private down = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
     const s = get();
+    if (e.pointerType === 'touch') {
+      this.fingers.add(e.pointerId);
+      if (this.fingers.size > 1) { // a second finger zooms; while something is being moved it is ignored
+        if (performance.now() - this.downAt.t < 700 && this.downAt.far < 14 && this.dragging && !this.tool && !this.stroke) this.letGo(); // the fingers of a pinch rarely land together
+        if (this.dragging || this.shaping || this.stroke || this.gizmo.dragging) { e.stopImmediatePropagation(); return; }
+        this.press = null; this.through = null;
+        (this.gizmo as unknown as { enabled: boolean }).enabled = false; // the handles are not for a second finger
+        return;
+      }
+    }
+    this.lead = e.pointerId; this.downAt = { t: performance.now(), x: e.clientX, y: e.clientY, far: 0 };
+    this.pin = this.middle();
+    if (e.button !== 0) return;
     if (s.mode !== 'prepare') return;
     if (e.pointerType !== 'mouse' && this.gizmo.object) { // a finger never hovers, so ask the gizmo now
       const r = this.canvas.getBoundingClientRect();
@@ -507,21 +552,25 @@ export class Stage implements View {
     if (this.gizmo.axis && (this.gizmo as unknown as { enabled: boolean }).enabled && this.gizmo.object) { this.through = this.tool ? null : { x: e.clientX, y: e.clientY }; return; } // on a gizmo handle
     this.through = null;
     const hit = this.pick(e), id = (hit?.object.userData.object as string) ?? null, part = (hit?.object.userData.part as string) ?? null;
+    if (hit) this.pin = hit.point.clone();
     if (this.tool) {
       if (this.tool.down(e, hit)) { this.shaping = true; this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); }
-      this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false };
+      this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false, low: false, far: 0, box: null };
       return;
     }
     if (s.tool === 'paint' && hit && id) { this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); this.beginStroke(hit, e); return; }
-    const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || (s.selected.includes(id) && (pickedPart(s)?.p.id ?? part) === part));
-    this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey };
-    if (canDrag) this.orbit.enabled = false;
+    const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || s.selected.includes(id));
+    this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey, low: Math.abs(this.ray.ray.direction.z) < 0.25, far: hit?.distance ?? 0, box: null };
+    // With a finger, two of them may still follow to zoom, so only turning is held back until this one moves.
+    if (canDrag) { if (e.pointerType === 'touch') this.orbit.enableRotate = false; else this.orbit.enabled = false; }
   };
   private shaping = false;
   /** where a handle was pressed: a click without a drag is meant for what lies under it */
   private through: { x: number; y: number } | null = null;
   private move = (e: PointerEvent): void => {
     const s = get();
+    if (e.pointerId === this.lead) this.downAt.far = Math.max(this.downAt.far, Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y));
+    if (this.lead >= 0 && e.pointerId !== this.lead) { if (this.dragging || this.shaping || this.stroke || this.gizmo.dragging) e.stopImmediatePropagation(); return; }
     if (this.tool && s.mode === 'prepare') {
       if (this.shaping) { this.tool.drag(e); return; }
       if (!this.press && e.pointerType === 'mouse' && !e.buttons && !this.gizmo.dragging) this.tool.hover(e.clientX, e.clientY);
@@ -551,7 +600,10 @@ export class Stage implements View {
         if (!s.selected.includes(p.id)) set({ selected: [p.id], part: null }); else if (pickedPart(s) && pickedPart(s)!.p.id !== p.part) set({ part: null });
         const t = get();
         this.dragging = true;
+        this.orbit.enabled = false;
         this.gizmo.detach();
+        p.box = new THREE.Box3();
+        for (const o of t.objects) if (t.selected.includes(o.id)) p.box.union(boxOfObject(o));
         this.start = { inv: new THREE.Matrix4(), items: t.objects.filter((o) => t.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })), one: pickedPart(t), by: new THREE.Matrix4() };
         this.canvas.setPointerCapture(e.pointerId);
       }
@@ -559,19 +611,30 @@ export class Stage implements View {
     if (p.drag && p.hit && this.start) {
       // Slide on the horizontal plane through the grabbed point.
       this.aim(e.clientX, e.clientY);
-      const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -p.hit.z), new THREE.Vector3());
-      if (!at) return;
-      let dx = at.x - p.hit.x, dy = at.y - p.hit.y;
-      if (s.snap) { dx = Math.round(dx); dy = Math.round(dy); }
-      this.preview(new THREE.Matrix4().makeTranslation(dx, dy, 0));
+      let by: THREE.Vector3;
+      if (p.low) {
+        const k = this.pixel(p.hit), r = new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion).setZ(0).normalize(), f = new THREE.Vector3(-r.y, r.x, 0);
+        by = r.multiplyScalar((e.clientX - p.x) * k).addScaledVector(f, (p.y - e.clientY) * k * 2);
+      } else {
+        const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -p.hit.z), new THREE.Vector3());
+        if (!at || at.distanceTo(this.cam.position) > p.far * 4 + 200) return; // towards the horizon the bed runs off to infinity
+        by = at.sub(p.hit);
+      }
+      // Never further than half a bed beside the bed, so nothing gets lost.
+      const c = p.box!.getCenter(new THREE.Vector3()), { bedX, bedY } = s.printer, keep = (v: number, max: number): number => Math.max(-max / 2, Math.min(max * 1.5, v));
+      this.preview(new THREE.Matrix4().makeTranslation(keep(c.x + by.x, bedX) - c.x, keep(c.y + by.y, bedY) - c.y, 0)); // smooth under the pointer; whole millimetres when let go
     }
   };
   private up = (e: PointerEvent): void => {
+    this.fingers.delete(e.pointerId);
+    if (!this.fingers.size) (this.gizmo as unknown as { enabled: boolean }).enabled = true;
+    if (this.lead >= 0 && e.pointerId !== this.lead) return;
+    this.lead = -1; this.orbit.enableRotate = true;
     if (this.stroke) { this.endStroke(); this.orbit.enabled = true; return; }
     const p = this.press, s = get(), t = this.through;
     this.press = null; this.through = null;
     if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 4) {
-      setTimeout(() => { const h = this.pickAt(t.x, t.y)?.object.userData; if (h?.object && !this.dragging) this.select(h.object as string, h.part as string); }); // after the handles have let go
+      setTimeout(() => { const h = this.pickAt(t.x, t.y), u = h?.object.userData; if (u?.object && !this.dragging) this.click(u.object as string, u.part as string, h); }); // after the handles have let go
       return;
     }
     if (this.shaping) { this.shaping = false; this.orbit.enabled = true; this.tool?.up(); return; }
@@ -579,16 +642,41 @@ export class Stage implements View {
     this.orbit.enabled = true;
     if (this.tool) { if (!p.moved) this.tool.tap(this.pick(e), e); return; }
     if (p.moved) {
-      if (p.drag && this.start) { const st = this.start; this.dragging = false; this.start = null; this.finish(st); this.syncTools(get()); }
+      if (p.drag && this.start) { const st = this.start; if (s.snap) { const t = new THREE.Vector3().setFromMatrixPosition(st.by); this.preview(new THREE.Matrix4().makeTranslation(Math.round(t.x), Math.round(t.y), 0)); } this.dragging = false; this.start = null; this.finish(st); this.syncTools(get()); }
       return;
     }
     if (s.tool === 'flat') { this.hoverFlat(e); const m = this.flatHover; if (m) { layFlat(m.userData.object, m.userData.facet.normal); return; } }
     if (s.tool === 'move' && s.mode === 'prepare' && p.id && !p.add && this.text.openAt(this.pick(e), true)) { if (s.objects.find((o) => o.id === p.id)?.parts.find((q) => q.id === p.part)?.text) set({ part: p.part }); return; } // tapping a text edits it
     if (p.add && p.id) set({ part: null, menu: true, selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
-    else if (p.id) this.select(p.id, p.part);
+    else if (p.id) this.click(p.id, p.part!, this.pick(e));
     else if (s.selected.length && s.tool !== 'paint') set({ selected: [], part: null, menu: false });
   };
 
+  /** where the picked piece was last clicked, or its middle if it was picked in the list */
+  private clicked: { o: string; p: string; geo: string; tri: number; at: THREE.Vector3 } | null = null;
+  private last = { t: 0, key: '' };
+  private spotOn(o: SceneObject, p: ScenePart): Target | null {
+    const c = this.clicked;
+    const m = this.meshes.get(o.id)?.parts.get(p.id), on = (tri: number, at: THREE.Vector3): Target | null => { const s = spotOf({ object: m, faceIndex: tri, point: m!.localToWorld(at.clone()), distance: 0, face: null } as unknown as THREE.Intersection); return s && targetAt(s, this.cam); };
+    if (m && c && c.o === o.id && c.p === p.id && c.geo === p.geo) return on(c.tri, c.at);
+    if (!m || o.parts.length < 2) return null;
+    const g = m.geometry.boundingBox!.getCenter(new THREE.Vector3()), P = m.geometry.getAttribute('position').array;
+    let best = Infinity, tri = 0;
+    for (let i = 0; i < P.length; i += 9) { const d = Math.hypot((P[i] + P[i + 3] + P[i + 6]) / 3 - g.x, (P[i + 1] + P[i + 4] + P[i + 7]) / 3 - g.y, (P[i + 2] + P[i + 5] + P[i + 8]) / 3 - g.z); if (d < best) { best = d; tri = i / 9; } }
+    const at = new THREE.Vector3((P[tri * 9] + P[tri * 9 + 3] + P[tri * 9 + 6]) / 3, (P[tri * 9 + 1] + P[tri * 9 + 4] + P[tri * 9 + 7]) / 3, (P[tri * 9 + 2] + P[tri * 9 + 5] + P[tri * 9 + 8]) / 3);
+    return on(tri, at);
+  }
+  /** A click picks; a second one right after opens the writing there, if there is any. */
+  private click(id: string, part: string, h: THREE.Intersection | null): void {
+    const key = `${id} ${part}`, twice = performance.now() - this.last.t < 450 && this.last.key === key, p = get().objects.find((o) => o.id === id)?.parts.find((q) => q.id === part);
+    this.last = { t: performance.now(), key };
+    this.clicked = h && p && h.faceIndex != null ? { o: id, p: part, geo: p.geo, tri: h.faceIndex, at: h.object.worldToLocal(h.point.clone()) } : null;
+    this.select(id, part);
+    set((s) => ({ clicks: s.clicks + 1 }));
+    if (!twice || get().tool !== 'move' || get().busy !== null) return;
+    const o = get().objects.find((q) => q.id === id), t = o && p && (geos.get(p.geo)?.tris ?? 0) < 3e5 ? this.spotOn(o, p) : null;
+    if (t && lettersAt(t)?.sure) this.text.rewrite(t, true);
+  }
   /** A click picks the piece that was hit; an object of one piece is picked as a whole. */
   private select(id: string, piece: string | null): void {
     const s = get(), part = (s.objects.find((o) => o.id === id)?.parts.length ?? 1) > 1 ? piece : null;
@@ -664,6 +752,7 @@ export class Stage implements View {
     this.look(new THREE.Vector3(...(d as [number, number, number])), false);
   }
   private look(dir: THREE.Vector3, jump: boolean, all = false): void {
+    this.pin = null;
     const s = get(), b = new THREE.Box3();
     const sel = s.objects.filter((o) => s.selected.includes(o.id));
     for (const o of sel.length && !all && s.mode === 'prepare' ? sel : s.objects) b.union(boxOfObject(o));

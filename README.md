@@ -44,7 +44,7 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Round or bevel edges | Pick one or more edges, set the size. Outer edges are taken off, inner corners are filled. |
 | Lengthen | Set a plane anywhere, at any angle, and pull the two halves apart. The cross-section fills the gap; everything else keeps its size. |
 | Cut | Cut along any plane, with alignment pins if you like. |
-| Text | Tap a surface and type. Tap a text to change it. 166 fonts plus your own; raised, engraved, cut through or flush. See below. |
+| Text | Tap a surface and type. Tap any text to change it in its own font, also text that came with a model. 195 fonts plus your own; raised, engraved, cut through or flush. See below. |
 | Hole, shape or logo | Screw holes M2 to M8 (countersunk, cap head, nut trap, heat-set insert), circles, rectangles, slots, hexagons, or the outline of a picture. Raised, cut in, or inlaid in another filament. |
 | ⋯ on the plate panel | Join, cut one object out of another, move as one, split. |
 
@@ -54,9 +54,9 @@ All of these take exact numbers as well as dragging, and all can be undone.
 
 **Edit.** Tap any text made here, in the Move or the Text tool. A bar opens beside it with everything selected, so the first key replaces the old words. Enter keeps the text, Esc puts the old one back, Shift Enter starts a new line, Backspace on an empty text deletes it. Drag the text to move it. The whole session is one undo step.
 
-**Replace old text.** For lettering baked into an imported STL or 3MF, choose **Replace old**, then tap a letter or drag a box around the words. The letters are wiped off flush and you type the new ones, at the same place, angle, height and depth.
+**Edit text that came with a model.** Tap the letters: the menu shows **Edit text** with the words and the font. Or tap them with the Text tool, or tap them twice. The bar opens with the same words, font, size, place and depth. In files from Bambu Studio, OrcaSlicer and PrusaSlicer the words and the font name are read from the file; everywhere else the letters are compared with all fonts here and with those you added. If tapping does not work, choose **Draw a box** and drag a box around the words. Pressing Done without a change leaves the model as it was.
 
-**Limits of Replace.** It needs a flat surface under the old letters. It reads shapes, not words, so a tap on a logo or a screw hole takes that off instead. Choose the font yourself; it cannot tell which one was used.
+**Limits.** It needs a flat surface under the letters. If the font is not in the library you get the closest one and a note; add the original font file for an exact match. Fine, joined-up scripts and unusual lettering may be read with a wrong letter or not at all; then type the words and pick the font.
 
 **Fonts.** Drop TTF, OTF or WOFF files on the page, or the ZIP from a site such as dafont.com, or press **Add font**. They are kept in your browser, under Yours. WOFF2 cannot be read. The built-in fonts are all under open licenses (OFL or Apache), so prints made with them may be sold; for fonts you add, read the license that came with them. The badge compares the font's thinnest stroke at the chosen height with your nozzle. For text that is cut through, the stencil fonts keep their centers; other fonts get small bridges.
 
@@ -112,7 +112,7 @@ src/app/        state and everything that changes the plate
   orient.ts          best side to print on
   session.ts         keeps the plate between visits
 src/fonts/      fontRegistry.ts: the library, categories, printability badges
-src/geometry/   textBuilder.ts: outlines, solids, bevels, bridges; finding and wiping old letters
+src/geometry/   textBuilder.ts: outlines, solids, bevels, bridges; finding and wiping old letters; readText.ts: which words and font they are
 src/hooks/      useTextSelection.ts: which text is under the pointer
 src/components/ InlineTextEditor.tsx, FontPicker.tsx
 src/io/         STL, OBJ, 3MF readers; STL and 3MF writer
@@ -144,7 +144,7 @@ If a tool-change template contains no `M104`, `M109` or `{temp…}`, ApexSlice a
 
 **Modelling tools.** A tool is a class with the few methods of `Tool3D` in `src/viewport/facetool.ts` (hover, tap, drag, handles). Register it in the constructor of `stage.ts`, add its name to `Tool` in `store.ts`, and give it a button in `Prepare.tsx` and a panel in `Model.tsx`. Solid operations go through `solid()` in `src/app/model.ts`, which runs the kernel in the background and always returns closed meshes.
 
-**Fonts.** Install its `@fontsource` package, add a line to `scripts/fonts.json` and run `npx tsx scripts/fonts.ts`. That tests the font, measures its strokes and rewrites the library. `npm test` checks all of them again.
+**Fonts.** Install its `@fontsource` package, add a line to `scripts/fonts.json` and run `npx tsx scripts/fonts.ts`, then `npx tsx scripts/sheets.ts`. That tests the font, measures its strokes and rewrites the library. `npm test` checks all of them again.
 
 **Text in the scene.** Settings live in `SceneObject.texts` and are also on each text mesh as `userData.textConfig`. `openText()`, `changeText()` and `finishText()` in `src/app/text.ts` are all a new control needs. The viewport calls `pickText()` and `targetIn()` for taps and boxes. The host part keeps its uncut mesh in `bare`, which is why engraved text stays editable. On export, `write3MF()` gets text as an ordinary part with its own slot.
 

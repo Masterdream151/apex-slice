@@ -27,7 +27,7 @@ export function addObject(src: ImportedObject, opts: { sample?: string; select?:
   const drop = get().autoDrop;
   let o: SceneObject = {
     id: uid('o'), name: src.name, sample: opts.sample,
-    parts: src.parts.map((p) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: Math.min(p.slot ?? 0, slots - 1), paint: p.paint })),
+    parts: src.parts.map((p) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: Math.min(p.slot ?? 0, slots - 1), paint: p.paint, words: p.words })),
     pos: [printer.bedX / 2, printer.bedY / 2, drop || opts.sample ? size.z / 2 : mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1],
   };
   if (drop) o = dropped(o);

@@ -39,6 +39,8 @@ function Bar({ phone }: { phone: boolean }) {
   if (!edit) return null;
   const { c, info } = edit, font = fontOf(c.fontId), stroke = info?.stroke ? info.stroke / c.size : font.stroke, badge = badgeOf({ stroke, stencilSafe: font.stencilSafe }, c.size, nozzle), rows = Math.min(3, c.text.split('\n').length), curved = c.curveRadius !== 0;
   const note = info?.error ?? (info?.missing.length ? `${font.name} has no ${info.missing.slice(0, 6).join(' ')}` : info?.tooDeep ? 'Deeper than the wall is thick. Use Cut through, or less depth.' : info?.islands ? 'The centers of closed letters will fall out. Turn on bridges or pick a stencil font.' : null);
+  const read = edit.read, was = read && c.fontId === read.fontId ? fontOf(read.fontId).name : null;
+  const found = !read ? null : read.how === 'none' ? (c.text.trim() ? null : 'These letters could not be read. Type the words and pick a font.') : !was ? null : read.named && read.how !== 'same' ? `The file names the font ${read.named}. ${was} is the closest one here. If you have the font file, use Add font.` : read.how === 'same' ? `Same font as on the model: ${was}.` : `Closest font here: ${was}. If you have the original font file, use Add font.`;
   const press = (e: React.KeyboardEvent): void => {
     e.stopPropagation();
     if (e.nativeEvent.isComposing) return;
@@ -84,9 +86,9 @@ function Bar({ phone }: { phone: boolean }) {
         </div>
       )}
       {fonts && <FontPicker className={cx('border-t border-line2/70', phone ? 'h-[min(300px,38dvh)]' : 'h-[min(330px,40vh)]')} value={c.fontId} text={c.text} size={c.size} onPick={(fontId) => change({ fontId })} />}
-      {(!small || note || badge.tone === 'warn') && <p role="status" className={cx('flex items-start gap-1.5 border-t border-line2/70 px-2.5 py-1.5 text-[13px] leading-snug', note || badge.tone === 'warn' ? 'text-orange' : 'text-dim')}>
+      {(!small || note || found || badge.tone === 'warn') && <p role="status" className={cx('flex items-start gap-1.5 border-t border-line2/70 px-2.5 py-1.5 text-[13px] leading-snug', note || badge.tone === 'warn' ? 'text-orange' : 'text-dim')}>
         {(note || badge.tone === 'warn') && <TriangleAlert size={14} className="mt-0.5 shrink-0" />}
-        <span>{note ?? (c.text.trim() ? <><b className={cx('font-medium', badge.tone === 'good' ? 'text-green' : badge.tone === 'info' ? 'text-cyan' : '')}>{badge.label}.</b> {badge.hint}</> : edit.from === 'replace' ? 'The old text is wiped off. What you type takes its place.' : 'Backspace again deletes the text.')}</span>
+        <span>{note ?? (found && badge.tone !== 'warn' ? <span className={read!.how === 'same' ? 'text-green' : 'text-cyan'}>{found}</span> : c.text.trim() ? <><b className={cx('font-medium', badge.tone === 'good' ? 'text-green' : badge.tone === 'info' ? 'text-cyan' : '')}>{badge.label}.</b> {badge.hint}</> : edit.from === 'replace' ? 'The old text is wiped off. What you type takes its place.' : 'Backspace again deletes the text.')}</span>
       </p>}
     </div>
   );
@@ -98,8 +100,8 @@ export function TextPanel() {
   const kind = useApp((s) => s.textKind), open = useApp((s) => !!s.text), tap = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
   return (
     <div className="space-y-2">
-      <Segmented value={kind} onChange={(textKind) => set({ textKind })} options={[['add', 'Add or edit'], ['replace', 'Replace old']]} className="[&_button]:px-1" />
-      <p className="text-dim">{open ? 'Type, then press Done. Drag the text to move it.' : kind === 'add' ? `${tap} a surface to write on it. ${tap} a text to change it.` : `${tap} a letter in an imported model, or drag a box around the text. The old letters are wiped off and you type the new ones.`}</p>
+      <Segmented value={kind} onChange={(textKind) => set({ textKind })} options={[['add', 'Tap'], ['replace', 'Draw a box']]} className="[&_button]:px-1" />
+      <p className="text-dim">{open ? 'Type, then press Done. Drag the text to move it.' : kind === 'add' ? `${tap} any text to edit it in its own font. ${tap} an empty surface to write something new.` : `Drag a box around the text on the model. Use this if tapping it does not work.`}</p>
     </div>
   );
 }

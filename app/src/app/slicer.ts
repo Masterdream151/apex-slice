@@ -3,7 +3,7 @@ import SliceWorker from '../engine/worker?worker&inline';
 import type { WorkerReply, WorkerRequest } from '../engine/worker';
 import { Feat } from '../engine/features';
 import { skinOf } from './paint';
-import { get, isOutside, matrixOf, movesIn, Result, ScenePart, set, toast, typing } from './store';
+import { get, isOutside, matrixOf, movesIn, Result, SceneObject, ScenePart, set, toast, typing } from './store';
 
 let worker: Worker | null = null;
 let seq = 0;
@@ -24,7 +24,7 @@ function boot(): Worker {
 const send = (m: WorkerRequest, h: Handler, t: Transferable[] = []): void => { waiting.set(m.id, h); boot().postMessage(m, t); };
 
 /** Services of the viewport; it registers itself here to avoid a circular import. */
-export const hooks: { thumbnail?: (w: number, h: number) => string; /** bring the whole plate into view */ fit?: () => void; /** move the picked face by typed values */ face?: (v: import('../viewport/facetool').FaceMove) => void; /** same for the plane of the Lengthen and Cut tools */ plane?: (v: import('../viewport/planetool').PlaneMove) => void; /** and for the shape of the Detail tool */ detail?: (v: import('../viewport/detailtool').DetailMove) => void; edge?: (v: import('../viewport/edgetool').EdgeMove) => void; /** font files dropped on the page */ fonts?: (l: File[]) => Promise<unknown>; /** the floating text bar, kept beside its text by the viewport */ textBar?: HTMLElement | null; /** to the middle of the face, or into the free part of a small screen */ text?: (v: { centre?: true; show?: 'keys' | 'all' }) => void } = {};
+export const hooks: { thumbnail?: (w: number, h: number) => string; /** bring the whole plate into view */ fit?: () => void; /** move the picked face by typed values */ face?: (v: import('../viewport/facetool').FaceMove) => void; /** same for the plane of the Lengthen and Cut tools */ plane?: (v: import('../viewport/planetool').PlaneMove) => void; /** and for the shape of the Detail tool */ detail?: (v: import('../viewport/detailtool').DetailMove) => void; edge?: (v: import('../viewport/edgetool').EdgeMove) => void; /** font files dropped on the page */ fonts?: (l: File[]) => Promise<unknown>; /** the writing on a picked piece, and open it for editing */ letters?: (o: SceneObject, p: ScenePart) => import('../app/text').Target | null; rewrite?: (q: import('../app/text').Target) => void; /** the floating text bar, kept beside its text by the viewport */ textBar?: HTMLElement | null; /** to the middle of the face, or into the free part of a small screen */ text?: (v: { centre?: true; show?: 'keys' | 'all' }) => void } = {};
 
 export function slice(): void {
   if (typing.finish) { void typing.finish().then(slice); return; }

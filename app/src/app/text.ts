@@ -14,7 +14,9 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import type { ExPoly } from '../engine/geom';
 import type { Tool } from '../engine/solid';
-import { loadFont } from '../fonts/fontRegistry';
+import { allFonts, fontNow, fontsNamed, loadFont } from '../fonts/fontRegistry';
+import { sheets } from '../fonts/glyphSheet';
+import { Reading, readText, Shape, Sheet, sheetOf } from '../geometry/readText';
 import { boundsOf, bridged, draped, eraseRelief, findRelief, Ground, hasIslands, isClosed, lineOf, missing, moved, outlineOf, placement, Relief, strokeOf, TextConfig, textMesh } from '../geometry/textBuilder';
 import { cross, faceAt, unit, V3 } from './face';
 import { geos, register, shells, uid } from './geometry';
@@ -129,7 +131,7 @@ function roomOf(T: Topo, tri: number, m: number[]): Session['room'] {
 /* ------------------------------------------------------------------ */
 
 /** Show the input at once (a phone only opens its keyboard inside the tap itself), then get ready. */
-export function openText(o: SceneObject, c: TextConfig, how: { from: TextEdit['from']; undo?: Snap; auto?: number; room?: Session['room']; /** `c` is in millimetres already */ mm?: boolean }): void {
+export function openText(o: SceneObject, c: TextConfig, how: { from: TextEdit['from']; undo?: Snap; auto?: number; room?: Session['room']; /** `c` is in millimetres already */ mm?: boolean; read?: TextEdit['read'] }): void {
   typing.settle?.();
   const g = get(), home = plain(o), was = o.parts.find((p) => p.text === c.id), host = o.parts.find((p) => p.id === c.hostMeshId);
   if (!host) return;
@@ -138,7 +140,7 @@ export function openText(o: SceneObject, c: TextConfig, how: { from: TextEdit['f
   const s: Session = { from: how.undo ?? { objects: g.objects, selected: g.selected }, home, stem: home.parts.find((p) => p.id === c.hostMeshId)!, bare: null, own: was?.id ?? uid('p'), auto: how.auto ?? null, room: how.room ?? null, first: c, ready: Promise.resolve(), touched: how.from !== 'edit' };
   now = s;
   Object.assign(typing, { hold: () => (now ? [now.home] : []), settle: settleText, cancel: cancelText, finish: finishText });
-  set({ tool: 'text', selected: [o.id], text: { obj: o.id, c, from: how.from, info: null } });
+  set({ tool: 'text', selected: [o.id], text: { obj: o.id, c, from: how.from, info: null, read: how.read } });
   if (how.from === 'replace') show(s, home); // the wiped surface
   s.ready = prepare(s, home, c).catch((e: Error) => { toast(e.message, 'bad', 7000); });
   want(how.from !== 'edit');
@@ -154,6 +156,7 @@ export function changeText(d: Partial<TextConfig>): void {
   const t = get().text;
   if (!t || !now) return;
   if (d.size !== undefined) now.auto = null;
+  if (d.fontId && d.fontId !== t.c.fontId && t.c.fit) d = { ...d, fit: { wide: 1, track: 0, gap: t.c.fit.gap } }; // letter spacing belonged to the other font
   if (d.turn !== undefined && !d.localMatrix) {
     const a = ((d.turn - t.c.turn) * Math.PI) / 180, m = t.c.localMatrix, x = axis(m, 0), y = axis(m, 1), c = Math.cos(a), s = Math.sin(a);
     d = { ...d, localMatrix: frameFrom([0, 1, 2].map((k) => x[k] * c + y[k] * s) as V3, [0, 1, 2].map((k) => y[k] * c - x[k] * s) as V3, axis(m, 2), axis(m, 3)) };
@@ -229,7 +232,7 @@ function settleText(): void {
   const s = now, t = get().text;
   if (!s || !t) return;
   over();
-  const same = t.from === 'edit' && (['text', 'fontId', 'size', 'depth', 'bevel', 'alignment', 'curveRadius', 'mode', 'slot', 'bridges', 'turn'] as const).every((k) => t.c[k] === s.first[k]) && t.c.localMatrix.every((v, i) => v === s.first.localMatrix[i]);
+  const same = (t.from === 'edit' || (t.from === 'replace' && !!s.first.text && !!t.read)) && (['text', 'fontId', 'size', 'depth', 'bevel', 'alignment', 'curveRadius', 'mode', 'slot', 'bridges', 'turn'] as const).every((k) => t.c[k] === s.first[k]) && t.c.localMatrix.every((v, i) => v === s.first.localMatrix[i]);
   if (!s.touched) return;
   if (same || (t.from === 'new' && !t.c.text.trim())) set({ objects: s.from.objects }); else book(s.from);
 }
@@ -285,13 +288,13 @@ export const live = (o: SceneObject, c: TextConfig): boolean => { const h = o.pa
 
 export interface Target { o: SceneObject; p: ScenePart; T: Topo; tri: number; at: V3; /** direction of writing as seen by the person */ right: V3; /** corners of the dragged box, on the surface */ box?: V3[] }
 /** Wipe old lettering off and open a text of the same size in its place. False if there is none. */
-export async function replaceAt(q: Target): Promise<boolean> {
+export async function replaceAt(q: Target, known = lettersAt(q)): Promise<boolean> {
   typing.settle?.();
-  const s = get(), undo: Snap = { objects: s.objects, selected: s.selected }, r = findRelief(q.T, q.tri, q.at, q.right, q.box);
-  if (r) { const b = eraseRelief(q.T, r, bodyOf(q.o, q.p).paint); start(q, { ...q.p, ...skin(b) }, r, undo); return true; }
-  if (loosePart(q, undo)) return true;
+  const s = get(), undo: Snap = { objects: s.objects, selected: s.selected }, r = known?.loose ? null : findRelief(q.T, q.tri, q.at, q.right, q.box);
+  if (r) { const b = eraseRelief(q.T, r, bodyOf(q.o, q.p).paint); start(q, { ...q.p, ...skin(b) }, r, undo, [], null, known?.reading); return true; }
+  if (loosePart(q, undo, known?.reading)) return true;
   const whole = await fused(q);
-  if (whole) { const f = findRelief(whole.T, whole.tri, whole.at, q.right, q.box); if (f) { start({ ...q, o: whole.o }, { ...whole.p, ...skin(eraseRelief(whole.T, f, bodyOf(whole.o, whole.p).paint)) }, f, undo); return true; } }
+  if (whole) { const f = findRelief(whole.T, whole.tri, whole.at, q.right, q.box); if (f) { start({ ...q, o: whole.o }, { ...whole.p, ...skin(eraseRelief(whole.T, f, bodyOf(whole.o, whole.p).paint)) }, f, undo, [], null, read(reliefShape(whole.T, f), f.frame, q.right)); return true; } }
   return q.box ? patch(q, undo) : false;
 }
 /** Letters that were only pushed into the part as loose shells, melted together with it. Null if it is one piece already. */
@@ -309,41 +312,109 @@ async function fused(q: Target): Promise<{ o: SceneObject; p: ScenePart; T: Topo
 const skin = (b: Body): Partial<ScenePart> => ({ geo: register(b.positions), paint: b.paint, cuts: undefined, bare: undefined });
 
 /** Open the replacement on `host`, which already lost its old letters. */
-function start(q: Target, host: ScenePart, r: Pick<Relief, 'frame' | 'width' | 'height' | 'mode' | 'depth'> & { line?: number }, undo: Snap, gone: string[] = [], slot: number | null = null): void {
+function start(q: Target, host: ScenePart, r: Pick<Relief, 'frame' | 'width' | 'height' | 'depth'> & { mode: TextConfig['mode'] } & { line?: number }, undo: Snap, gone: string[] = [], slot: number | null = null, told: Reading | null = null, named?: string): void {
   const o = plain(q.o), n = axis(r.frame, 2), hint = (q.o.texts ?? []).map((t) => scaleText(t, q.o.scale)).find((t) => { const d = local(r.frame, axis(t.localMatrix, 3)); return axis(t.localMatrix, 2).every((v, k) => Math.abs(v - n[k]) < 0.02) && Math.abs(d[0]) < r.width / 2 + 0.5 && Math.abs(d[1]) < r.height / 2 + 0.5 && Math.abs(d[2]) < 3; });
   const base: SceneObject = { ...o, sample: undefined, texts: o.texts?.filter((t) => t.id !== hint?.id).map((t) => (t.hostMeshId === host.id && cuts(t) ? { ...t, baked: true } : t)), parts: o.parts.filter((p) => !gone.includes(p.id)).map((p) => (p.id === host.id ? host : p)) };
   const depth = r.mode === 'cutout' ? style.depth : Math.max(0.2, Math.round(r.depth * 20) / 20);
-  const c: TextConfig = hint
+  const c: TextConfig = !hint && told && (told.score > POOR || named)
+    ? { ...style, id: uid('t'), text: told.text, fontId: told.fontId, hostMeshId: host.id, localMatrix: turnedFrame(r.frame, told), surfaceNormal: n, turn: 0, box: [-r.width / 2, -r.height / 2, r.width / 2, r.height / 2], mode: r.mode, depth, bevel: 0, curveRadius: 0, size: Math.round(told.size * 1000) / 1000, fit: told.fit, alignment: told.alignment, slot }
+    : hint
     ? { ...hint, id: uid('t'), hostMeshId: host.id, localMatrix: r.frame, surfaceNormal: n, baked: undefined }
     : { ...style, id: uid('t'), text: '', hostMeshId: host.id, localMatrix: r.frame, surfaceNormal: n, turn: 0, box: [-r.width / 2, -r.height / 2, r.width / 2, r.height / 2], mode: r.mode, depth, bevel: 0, curveRadius: 0, size: Math.round((r.line ?? r.height) * 20) / 20, slot };
   const T = topoOf(geos.get(host.geo)!.positions), at = axis(r.frame, 3), tri = nearest(host.geo, at);
   set({ objects: undo.objects.map((k) => (k.id === base.id ? base : k)) });
-  openText(base, c, { from: 'replace', undo, auto: hint ? undefined : c.size, room: tri < 0 ? null : roomOf(T, tri, r.frame) });
+  openText(base, c, { from: 'replace', undo, read: hint ? undefined : { how: !told || (told.score <= POOR && !named) ? 'none' : told.score > SAME ? 'same' : 'close', fontId: c.fontId, named }, auto: hint || c.text ? undefined : c.size, room: tri < 0 ? null : roomOf(T, tri, r.frame) });
 }
 const nearest = (geo: string, at: V3): number => treeOf(geo).bvh.closestPointToPoint(new THREE.Vector3(...at))?.faceIndex ?? -1;
 
 /** Lettering that is a part of its own, as in many 3MF files: take that part off. */
-function loosePart(q: Target, undo: Snap): boolean {
-  if (q.o.parts.length < 2) return false;
+function loosePart(q: Target, undo: Snap, told?: Reading | null): boolean {
+  const l = looseLetters(q);
+  if (!l) return false;
+  const { o, host, take, frame, hi, lo, w } = l, T = topoOf(geos.get(host.geo)!.positions), raised = hi > 0.05, O = axis(frame, 3), X = axis(frame, 0);
+  // Level lettering leaves a pocket behind; close it too.
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => point(frame, x * (w.w / 2 + 0.2), y * (w.h / 2 + 0.2), 0)), pocket = raised ? null : findRelief(T, nearest(host.geo, l.from), O, X, corners), body = pocket && eraseRelief(T, pocket, bodyOf(o, host).paint);
+  const slot = take[0].slot;
+  start({ ...q, o }, body ? { ...host, ...skin(body) } : { ...host }, { frame, width: w.w, height: w.h, mode: raised ? 'emboss' : 'inlay', depth: raised ? hi : -lo }, undo, take.map((p) => p.id), slot === host.slot ? null : slot, told, take.find((p) => p.words)?.words?.font);
+  return true;
+}
+interface Loose { o: SceneObject; host: ScenePart; take: ScenePart[]; frame: number[]; hi: number; lo: number; w: ReturnType<typeof lineOf>; from: V3 }
+function looseLetters(q: Target): Loose | null {
+  if (q.o.parts.length < 2) return null;
   const o = plain(q.o), size = (p: ScenePart): number => { const s = geos.get(p.geo)!.geometry.boundingBox!.getSize(new THREE.Vector3()); return s.x * s.y * s.z; }, host = o.parts.reduce((a, b) => (size(b) > size(a) ? b : a));
   const letters = o.parts.filter((p) => p !== host && size(p) < size(host) * 0.5), mid = (p: ScenePart): V3 => { const v = geos.get(p.geo)!.geometry.boundingBox!.getCenter(new THREE.Vector3()); return [v.x, v.y, v.z]; };
-  if (!letters.length || (!q.box && !letters.some((p) => p.id === q.p.id))) return false;
+  if (!letters.length || (!q.box && !letters.some((p) => p.id === q.p.id))) return null;
   const from: V3 = q.box ? [0, 1, 2].map((k) => q.box!.reduce((a, p) => a + p[k], 0) / 4) as V3 : q.at, T = topoOf(geos.get(host.geo)!.positions), tri = nearest(host.geo, from);
-  if (tri < 0) return false;
+  if (tri < 0) return null;
   const n: V3 = [T.nor[tri * 3], T.nor[tri * 3 + 1], T.nor[tri * 3 + 2]], dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], d = dot([T.pos[tri * 9], T.pos[tri * 9 + 1], T.pos[tri * 9 + 2]], n);
   let u = q.right.map((v, k) => v - dot(q.right, n) * n[k]) as V3;
   u = Math.hypot(...u) > 0.1 ? unit(u) : unit(cross(Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0], n));
   const v = cross(n, u), rect = (p: ScenePart): { pts: [number, number][]; b: number[]; lo: number; hi: number } => { const P = geos.get(p.geo)!.positions, pts: [number, number][] = [], b = [Infinity, Infinity, -Infinity, -Infinity]; let lo = Infinity, hi = -Infinity; for (let i = 0; i < P.length; i += 3) { const w: V3 = [P[i], P[i + 1], P[i + 2]], x = dot(w, u), y = dot(w, v), z = dot(w, n) - d; pts.push([x, y]); b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); lo = Math.min(lo, z); hi = Math.max(hi, z); } return { pts, b, lo, hi }; };
   const all = letters.map((p) => ({ p, ...rect(p) })), B = q.box?.map((p) => [dot(p, u), dot(p, v)]);
   let take = B ? all.filter((l) => { const m = mid(l.p), x = dot(m, u), y = dot(m, v), xs = B.map((k) => k[0]), ys = B.map((k) => k[1]); return x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys); }) : all.filter((l) => l.p.id === q.p.id);
-  if (!take.length) return false;
-  if (!B) for (let i = 0; i < take.length; i++) for (const l of all) if (!take.includes(l) && Math.abs(l.hi - take[i].hi) < 0.2) { const a = take[i].b, b = l.b; if (Math.hypot(Math.max(a[0] - b[2], b[0] - a[2], 0), Math.max(a[1] - b[3], b[1] - a[3], 0)) < Math.max(a[3] - a[1], b[3] - b[1]) * 0.75) take = [...take, l]; }
-  const hi = Math.max(...take.map((l) => l.hi)), lo = Math.min(...take.map((l) => l.lo)), w = lineOf(take.flatMap((l) => l.pts)), c = Math.cos(w.angle), s = Math.sin(w.angle), X = [0, 1, 2].map((k) => u[k] * c + v[k] * s) as V3, Y = cross(n, X), O = [0, 1, 2].map((k) => u[k] * w.x + v[k] * w.y + n[k] * d) as V3, frame = frameFrom(X, Y, n, O), raised = hi > 0.05;
-  // Level lettering leaves a pocket behind; close it too.
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => point(frame, x * (w.w / 2 + 0.2), y * (w.h / 2 + 0.2), 0)), pocket = raised ? null : findRelief(T, tri, O, X, corners), body = pocket && eraseRelief(T, pocket, bodyOf(o, host).paint);
-  const slot = take[0].p.slot;
-  start({ ...q, o }, body ? { ...host, ...skin(body) } : { ...host }, { frame, width: w.w, height: w.h, mode: raised ? 'emboss' : 'engrave', depth: raised ? hi : -lo }, undo, take.map((l) => l.p.id), slot === host.slot ? null : slot);
-  return true;
+  if (!take.length) return null;
+  if (!B && !take[0].p.words) for (let i = 0; i < take.length; i++) for (const l of all) if (!take.includes(l) && Math.abs(l.hi - take[i].hi) < 0.2) { const a = take[i].b, b = l.b; if (Math.hypot(Math.max(a[0] - b[2], b[0] - a[2], 0), Math.max(a[1] - b[3], b[1] - a[3], 0)) < Math.max(a[3] - a[1], b[3] - b[1]) * 0.75) take = [...take, l]; }
+  const hi = Math.max(...take.map((l) => l.hi)), lo = Math.min(...take.map((l) => l.lo)), w = lineOf(take.flatMap((l) => l.pts)), c = Math.cos(w.angle), s = Math.sin(w.angle), X = [0, 1, 2].map((k) => u[k] * c + v[k] * s) as V3, Y = cross(n, X), O = [0, 1, 2].map((k) => u[k] * w.x + v[k] * w.y + n[k] * d) as V3, frame = frameFrom(X, Y, n, O);
+  return { o, host, take: take.map((l) => l.p), frame, hi, lo, w, from };
+}
+
+/* ---- reading what is there ---- */
+/** Above SAME the font covers the old letters as well as its own would; under POOR the words are a guess. */
+const SAME = 0.9, POOR = 0.62;
+const own = new Map<string, Sheet>();
+/** Your own fonts first: if one of them fits, it is the one. */
+function library(): Sheet[] {
+  const mine = allFonts().filter((e) => e.category === 'mine').flatMap((e) => { const f = fontNow(e.id); if (!f) return []; let q = own.get(e.id); if (!q) own.set(e.id, (q = sheetOf(e.id, f))); return [q]; });
+  return [...mine, ...sheets()];
+}
+function read(shape: Shape, frame: number[], right: V3, words?: ScenePart['words'], patience?: number): Reading | null {
+  const x = axis(frame, 0), y = axis(frame, 1), d = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], seen = Math.atan2(d(right, y), d(right, x)), turns = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+  const off = (a: number): number => Math.abs(Math.atan2(Math.sin(a - seen), Math.cos(a - seen)));
+  // Writing mostly runs along the sides of the model; the tightest box around it is the second guess. As the person sees it comes first.
+  const n = axis(frame, 2), side: V3 = Math.abs(n[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0], a0 = Math.atan2(d(side, y), d(side, x)), order = (l: number[]): number[] => l.sort((a, b) => off(a) - off(b)), A = order(turns.map((t) => t + a0)), B = order(turns.slice()), far = Math.abs(Math.atan2(Math.sin(4 * a0), Math.cos(4 * a0))) / 4 > 0.004;
+  const angles = far ? [A[0], B[0], A[1], A[2], A[3], B[1], B[2], B[3]] : A;
+  return readText(shape, angles, library(), fontNow, words && { text: words.text, fonts: fontsNamed(words.font, words.bold) }, patience);
+}
+const turnedFrame = (m: number[], r: Reading): number[] => { const c = Math.cos(r.angle), s = Math.sin(r.angle), x = axis(m, 0), y = axis(m, 1); return frameFrom([0, 1, 2].map((k) => x[k] * c + y[k] * s) as V3, [0, 1, 2].map((k) => y[k] * c - x[k] * s) as V3, axis(m, 2), point(m, r.x, r.y, 0)); };
+/** Triangles that look out of the surface, laid flat in the text plane. */
+function facing(P: ArrayLike<number>, m: number[], pick?: Iterable<number>, away = 0): Float64Array {
+  const out: number[] = [], n = axis(m, 2), add = (t: number): void => {
+    const i = t * 9, a = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]] as V3, b = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]] as V3, w = cross(a, b);
+    if (w[0] * n[0] + w[1] * n[1] + w[2] * n[2] > 0.3 * Math.hypot(...w)) {
+      const q = [0, 3, 6].map((k) => local(m, [P[i + k], P[i + k + 1], P[i + k + 2]]));
+      if ((Math.abs(q[0][2]) + Math.abs(q[1][2]) + Math.abs(q[2][2])) / 3 >= away) for (const v of q) out.push(v[0], v[1]);
+    }
+  };
+  if (pick) for (const t of pick) add(t); else for (let t = 0; t < P.length / 9; t++) add(t);
+  return Float64Array.from(out);
+}
+function reliefShape(T: Topo, r: Relief): Shape {
+  if (r.mode !== 'cutout') return { tris: facing(T.pos, r.frame, r.tris, r.depth * 0.15) }; // the middle of an O is level with the surface
+  const rim: number[] = []; // cut through: there is only the edge to go by
+  for (const t of r.tris) for (let k = 0; k < 3; k++) { const c = T.nb[t * 3 + k], q = c < 0 ? -1 : Math.floor(c / 3); if (q >= 0 && r.face.mask[q]) for (const j of [k, (k + 1) % 3]) { const p = local(r.frame, T.pos.subarray(t * 9 + j * 3, t * 9 + j * 3 + 3)); rim.push(p[0], p[1]); } }
+  return { rim: Float64Array.from(rim) };
+}
+export interface Letters { /** a part of its own, not a shape in the surface */ loose: boolean; reading: Reading | null; /** surely writing, not a row of studs or a ring */ sure: boolean }
+let lately: { key: string; tris: number; geo: string; all: string; patient: boolean; l: Letters } | null = null;
+/** What is written at a tapped spot or in a dragged box. Null if nothing there stands out or is cut in. `quick` gives up early, for a look in passing. */
+export function lettersAt(q: Target, quick = false): Letters | null {
+  if (q.T.n > 400000) return null;
+  const all = q.o.parts.map((p) => p.geo).join(), key = q.box ? q.box.flat().map((v) => v.toFixed(1)).join() : `${q.p.id}`;
+  if (lately && lately.key === key && lately.all === all && (lately.tris === q.tri || q.box) && (lately.patient || quick)) return lately.l;
+  const time = quick ? 300 : 1000, r = findRelief(q.T, q.tri, q.at, q.right, q.box);
+  const wrap = (reading: Reading | null, loose: boolean, told = false): Letters => { const text = reading?.text.replace(/\s/g, '') ?? ''; return { loose, reading, sure: !!reading && (told || (reading.score > 0.74 && text.length > 1 && /[^\-Il1|_.,oO0'!:]/.test(text))) }; };
+  const part = looseLetters(q), w = part?.take.find((p) => p.words)?.words;
+  let l = r && !w ? wrap(read(reliefShape(q.T, r), r.frame, q.right, undefined, time), false) : null;
+  if (part && !l?.sure) {
+    const P = part.take.map((p) => facing(geos.get(p.geo)!.positions, part.frame)), tris = new Float64Array(P.reduce((a, p) => a + p.length, 0));
+    let at = 0;
+    for (const p of P) { tris.set(p, at); at += p.length; }
+    const n = wrap(tris.length ? read({ tris }, part.frame, q.right, w, time) : null, true, !!w);
+    if (!l || n.sure) l = n;
+  }
+  if (!l) return null;
+  lately = { key, tris: q.tri, geo: q.p.geo, all, patient: !quick || (l.reading?.score ?? 0) > 0.95, l };
+  return l;
 }
 
 /**

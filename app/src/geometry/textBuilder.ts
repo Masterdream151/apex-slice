@@ -47,9 +47,13 @@ export interface TextConfig {
   turn: number;
   /** outline box in the text plane, filled in when it is built */
   box: [number, number, number, number];
+  /** spacing taken over from lettering that was read off a model; missing = as the font has it */
+  fit?: Fit;
   /** cut into a surface that was changed later: only the shape is left, and Replace takes over */
   baked?: boolean;
 }
+/** `wide` stretches the letters sideways, `track` is extra space between them and `gap` the line pitch, both as a share of the height. */
+export interface Fit { wide: number; track: number; gap: number }
 /** How thick the wall under a text is, and how deep "through" must go. */
 export interface Ground { thick: number; through: number }
 /** Raised text sinks this far into the surface, so the first text layer is fused to the part. */
@@ -74,10 +78,10 @@ function glyphOf(f: Font, ch: string): number {
 export const missing = (f: Font, text: string): string[] => [...new Set(Array.from(text).filter((c) => c.trim() && glyphOf(f, c) === 0))];
 
 /** Glyph contours as integer paths; `k` = mm per font unit. */
-function contours(f: Font, index: number, k: number): Paths {
+function contours(f: Font, index: number, k: number, wide = 1): Paths {
   const out: Paths = [], em = f.unitsPerEm;
   let cur: Path = [], x = 0, y = 0;
-  const put = (a: number, b: number): void => { x = a; y = b; cur.push({ x: U(a * k), y: U(b * k) }); };
+  const put = (a: number, b: number): void => { x = a; y = b; cur.push({ x: U(a * k * wide), y: U(b * k) }); };
   const steps = (l: number): number => Math.max(3, Math.min(24, Math.ceil(Math.sqrt((l * k) / 0.05))));
   // Drawn at the size of the em with y down, so units come out unscaled; y is flipped back here.
   for (const c of f.glyphs.get(index).getPath(0, 0, em).commands) {
@@ -90,21 +94,27 @@ function contours(f: Font, index: number, k: number): Paths {
   return out;
 }
 
-type Look = Pick<TextConfig, 'text' | 'size' | 'alignment' | 'curveRadius'>;
+/** One character with capitals 10 mm high: clean paths, how far it moves the pen, or null if the font has none. */
+export function glyphShape(f: Font, ch: string): { paths: Paths; advance: number } | null {
+  const g = glyphOf(f, ch), k = 10 / measure(f).cap;
+  return g ? { paths: union(contours(f, g, k)), advance: (f.glyphs.get(g).advanceWidth ?? 0) * k } : null;
+}
+
+type Look = Pick<TextConfig, 'text' | 'size' | 'alignment' | 'curveRadius' | 'fit'>;
 /** Clean polygons of a text, centred on its middle. */
 export function outlineOf(f: Font, c: Look): ExPoly[] {
-  const { cap } = measure(f), k = c.size / cap, rows = c.text.replace(/\s+$/, '').split('\n'), gap = c.size * 1.55;
+  const { cap } = measure(f), k = c.size / cap, rows = c.text.replace(/\s+$/, '').split('\n'), wide1 = c.fit?.wide ?? 1, track = (c.fit?.track ?? 0) * c.size, gap = c.size * (c.fit?.gap ?? 1.55);
   const lines = rows.map((r) => {
     const glyphs = Array.from(r).map((ch) => glyphOf(f, ch)).filter((g, i) => g !== 0 || !Array.from(r)[i].trim());
     let x = 0;
-    const at = glyphs.map((g, i) => { if (i) x += f.getKerningValue(f.glyphs.get(glyphs[i - 1]), f.glyphs.get(g)) * k; const from = x, w = (f.glyphs.get(g).advanceWidth ?? 0) * k; x += w; return { g, from, w }; });
+    const at = glyphs.map((g, i) => { if (i) x += f.getKerningValue(f.glyphs.get(glyphs[i - 1]), f.glyphs.get(g)) * k * wide1 + track; const from = x, w = (f.glyphs.get(g).advanceWidth ?? 0) * k * wide1; x += w; return { g, from, w }; });
     return { at, w: x };
   });
   const wide = Math.max(0, ...lines.map((l) => l.w)), all: Paths = [], R = c.curveRadius;
   lines.forEach((l, row) => {
     const x0 = c.alignment === 'left' ? -wide / 2 : c.alignment === 'right' ? wide / 2 - l.w : -l.w / 2, y0 = -row * gap;
     for (const { g, from, w } of l.at) {
-      const mid = x0 + from + w / 2, paths = contours(f, g, k);
+      const mid = x0 + from + w / 2, paths = contours(f, g, k, wide1);
       for (const p of paths) {
         if (!R) { all.push(p.map((q) => ({ x: q.x + U(x0 + from), y: q.y + U(y0) }))); continue; }
         // Each letter stays rigid and stands on the arc: above its center when it arches up, below when it sags.

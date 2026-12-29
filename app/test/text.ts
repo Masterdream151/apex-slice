@@ -7,7 +7,7 @@ import { buildMesh } from '../src/engine/mesh';
 import { topoOf } from '../src/app/topology';
 import { outlineOf, textMesh, moved, findRelief, eraseRelief, isClosed, boundsOf, strokeOf, hasIslands, bridged, draped } from '../src/geometry/textBuilder';
 const M: any = await Module(); M.setup();
-const font = (id: string, w: number) => { const b = readFileSync(`node_modules/@fontsource/${id}/files/${id}-latin-${w}-normal.woff`); return opentype.parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) as any; };
+const font = (id: string, w: number) => { const b = readFileSync(`node_modules/@fontsource/${id.split('@')[0]}/files/${id.split('@')[0]}-latin-${w}-normal.woff`); return opentype.parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) as any; };
 const F = { anton: font('anton', 400), pacifico: font('pacifico', 400), inter: font('inter', 700), allerta: font('allerta-stencil', 400) };
 const box = (w: number, d: number, h: number) => { const e = [{ outer: [[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]].map(([x, y]) => ({ x: x * 1e4, y: y * 1e4 })), holes: [] }]; return textMesh(e as any, 0, h); };
 const vol = (p: Float32Array) => buildMesh(p).stats.volume;

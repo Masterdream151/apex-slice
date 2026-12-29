@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { flushSync } from 'react-dom';
 import { hooks } from '../app/slicer';
 import { faceAt, V3 } from '../app/face';
-import { finishText, moveTextTo, newText, openText, replaceAt, Target } from '../app/text';
+import { finishText, lettersAt, moveTextTo, newText, openText, replaceAt, Target } from '../app/text';
 import { get, set, State, toast } from '../app/store';
 import { axis, frameFrom, local, point } from '../app/textframe';
 import { frameOf } from '../engine/solid';
@@ -46,6 +46,8 @@ export class TextTool implements Tool3D {
     // Its surface was changed since: wipe the shape off and type it again.
     return this.replace(targetAt(t.spot, this.v.cam), true);
   }
+  /** Edit the writing at a spot, whatever tool is on. Also used by the menu. */
+  rewrite(q: Target, back = false): boolean { this.back = back; return get().busy === null && this.replace(q); }
   private replace(q: Target | null, quiet = false): boolean {
     let ok = false;
     if (q) flushSync(() => { void replaceAt(q).then((found) => { if (!found && !quiet) toast(q.box ? 'There is no raised or sunk lettering in that box.' : 'No separate letters found here. Drag a box around the old text instead.', 'info', 5000); }); ok = !!get().text; });
@@ -62,7 +64,12 @@ export class TextTool implements Tool3D {
     if (this.openAt(hit)) return;
     const s = hit && spotOf(hit);
     if (!s) return;
-    if (get().textKind === 'replace') { this.replace(targetAt(s, this.v.cam)); return; }
+    let q = targetAt(s, this.v.cam);
+    if (get().textKind !== 'replace' && e && !lettersAt(q)?.sure) { // between two letters, or just beside one
+      const far = e.pointerType === 'touch' ? 16 : 8, near = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([x, y]) => this.v.pickAt(e.clientX + x * far, e.clientY + y * far));
+      for (const h of near) { const n = h && spotOf(h); if (!n || (n.p.id === s.p.id && n.T.flat[n.tri] === s.T.flat[s.tri])) continue; const t = targetAt(n, this.v.cam); if (lettersAt(t)?.sure) { q = t; break; } }
+    }
+    if (get().textKind === 'replace' || lettersAt(q)?.sure) { this.replace(q); return; } // writing that came with the model opens with its own words and font
     flushSync(() => newText(s.o, s.p, s.T, s.tri, this.plane(s)));
   }
   /** Upright on walls; on level faces it reads left to right as seen now. */

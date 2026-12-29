@@ -92,7 +92,7 @@ export function rebuilt(o: SceneObject, parts: NewPart[], place: Partial<SceneOb
     let q = p.positions;
     if (!still) { q = new Float32Array(p.positions.length); for (let i = 0; i < q.length; i += 3) { q[i] = p.positions[i] - m.x; q[i + 1] = p.positions[i + 1] - m.y; q[i + 2] = p.positions[i + 2] - m.z; } }
     const bare = p.id ? kept.bare.get(p.id) : undefined;
-    return { id: p.id ?? uid('p'), name: p.name, geo: register(q), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: o.parts.find((q) => q.id === p.id)?.hidden, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
+    return { id: p.id ?? uid('p'), name: p.name, geo: register(q), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: o.parts.find((q) => q.id === p.id)?.hidden, words: o.parts.find((q) => q.id === p.id)?.words, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
   });
   const base = { ...o, ...place }, shift = still ? new THREE.Vector3() : m.clone().applyQuaternion(new THREE.Quaternion(...base.quat));
   return { ...base, sample: undefined, scale: [1, 1, 1], parts: made, texts: kept.texts.length ? kept.texts.map((c) => moveText(c, [-m.x, -m.y, -m.z])) : undefined, pos: [base.pos[0] + shift.x, base.pos[1] + shift.y, base.pos[2] + shift.z] };

@@ -26,7 +26,7 @@ export interface FontEntry {
   cdn?: string;
 }
 const f = (id: string, name: string, category: FontCategory, weight: number, stroke: number, safe = category === 'stencil'): FontEntry =>
-  ({ id, name, category, weight, stroke, stencilSafe: safe, cdn: `https://cdn.jsdelivr.net/npm/@fontsource/${id}@5/files/${id}-latin-${weight}-normal.woff` });
+  ({ id, name, category, weight, stroke, stencilSafe: safe, cdn: `https://cdn.jsdelivr.net/npm/@fontsource/${id.split('@')[0]}@5/files/${id.split('@')[0]}-latin-${weight}-normal.woff` });
 
 export const FONTS: readonly FontEntry[] = [
   f('anton', 'Anton', 'bold', 400, 0.171),
@@ -43,6 +43,35 @@ export const FONTS: readonly FontEntry[] = [
   f('plus-jakarta-sans', 'Plus Jakarta Sans', 'sans', 700, 0.151),
   f('space-grotesk', 'Space Grotesk', 'sans', 700, 0.145),
   f('outfit', 'Outfit', 'sans', 700, 0.17),
+  f('arimo', 'Arimo (like Arial)', 'sans', 700, 0.131),
+  f('arimo@400', 'Arimo Regular (like Arial)', 'sans', 400, 0.095),
+  f('tinos', 'Tinos (like Times)', 'sans', 700, 0.069),
+  f('tinos@400', 'Tinos Regular (like Times)', 'sans', 400, 0.056),
+  f('carlito', 'Carlito (like Calibri)', 'sans', 700, 0.137),
+  f('carlito@400', 'Carlito Regular (like Calibri)', 'sans', 400, 0.09),
+  f('comic-neue', 'Comic Neue', 'comic', 700, 0.133),
+  f('cousine', 'Cousine (like Courier)', 'sans', 700, 0.132),
+  f('open-sans', 'Open Sans', 'sans', 700, 0.148),
+  f('open-sans@400', 'Open Sans Regular', 'sans', 400, 0.084),
+  f('nunito', 'Nunito', 'sans', 800, 0.154),
+  f('lato', 'Lato', 'sans', 700, 0.119),
+  f('source-sans-3', 'Source Sans', 'sans', 700, 0.163),
+  f('noto-sans', 'Noto Sans', 'sans', 700, 0.148),
+  f('noto-sans@400', 'Noto Sans Regular', 'sans', 400, 0.094),
+  f('roboto-slab', 'Roboto Slab', 'sans', 700, 0.136),
+  f('josefin-sans', 'Josefin Sans', 'sans', 700, 0.149),
+  f('quicksand', 'Quicksand', 'sans', 700, 0.146),
+  f('comfortaa', 'Comfortaa', 'sans', 700, 0.103),
+  f('varela-round', 'Varela Round', 'sans', 400, 0.109),
+  f('raleway', 'Raleway', 'sans', 700, 0.135),
+  f('pt-sans', 'PT Sans', 'sans', 700, 0.15),
+  f('league-spartan', 'League Spartan', 'sans', 700, 0.171),
+  f('merriweather', 'Merriweather', 'sans', 700, 0.086),
+  f('ubuntu', 'Ubuntu', 'sans', 700, 0.178),
+  f('roboto@400', 'Roboto Regular', 'sans', 400, 0.1),
+  f('montserrat@400', 'Montserrat Regular', 'sans', 400, 0.082),
+  f('poppins@400', 'Poppins Regular', 'sans', 400, 0.099),
+  f('inter@400', 'Inter Regular', 'sans', 400, 0.102),
   f('black-ops-one', 'Black Ops One', 'stencil', 400, 0.178),
   f('stardos-stencil', 'Stardos Stencil', 'stencil', 700, 0.078),
   f('allerta-stencil', 'Allerta Stencil', 'stencil', 400, 0.108),
@@ -215,6 +244,17 @@ async function bytes(e: FontEntry): Promise<ArrayBuffer> {
   files.set(e.id, b);
   return b;
 }
+/** Outlines of a font right away, without waiting. Null if its file is not in the page. */
+const ready = new Map<string, Font>();
+export function fontNow(id: string): Font | null {
+  const e = fontOf(id);
+  let f = ready.get(e.id);
+  if (f) return f;
+  if (!files.has(e.id)) { if (!FONT_FILES[e.id]?.startsWith('data:')) return null; void bytes(e); } // an embedded file is unpacked at once
+  try { f = parse(files.get(e.id)!); } catch { return null; }
+  ready.set(e.id, f); loaded.set(e.id, Promise.resolve(f));
+  return f;
+}
 /** Outlines of a font. */
 export function loadFont(id: string): Promise<Font> {
   const e = fontOf(id);
@@ -228,6 +268,15 @@ export function previewFont(id: string): Promise<string> {
   let p = faces.get(e.id);
   if (!p) { const name = `text-${e.id.replace(/\W+/g, '-')}`; p = bytes(e).then((b) => new FontFace(name, b.slice(0)).load()).then((q) => { document.fonts.add(q); return name; }); p.catch(() => faces.delete(e.id)); faces.set(e.id, p); }
   return p;
+}
+
+const bare = (n: string): string => n.toLowerCase().replace(/\(.*\)/, '').replace(/[^a-z0-9]/g, '').replace(/(regular|normal|bold|semibold|medium|black|italic|mt|ms|psmt)+$/, '');
+const ALIKE: Record<string, string> = { arial: 'arimo', helvetica: 'arimo', helveticaneue: 'arimo', liberationsans: 'arimo', timesnewroman: 'tinos', times: 'tinos', liberationserif: 'tinos', calibri: 'carlito', comicsans: 'comic-neue', couriernew: 'cousine', courier: 'cousine', impact: 'anton', sourcesanspro: 'source-sans-3' };
+/** Fonts here that go by a name written in a file, the right weight first. */
+export function fontsNamed(name: string, bold: boolean): string[] {
+  const n = bare(name), like = ALIKE[n];
+  if (!n) return [];
+  return allFonts().filter((e) => bare(e.name) === n || e.id === like || e.id.startsWith(`${like}@`)).sort((a, b) => Number(b.category === 'mine') - Number(a.category === 'mine') || (bold ? b.weight - a.weight : a.weight - b.weight)).map((e) => e.id);
 }
 
 /* ------------------------------------------------------------------ */
@@ -255,7 +304,7 @@ function addOne(data: ArrayBuffer, file: string, measure: Measure): FontEntry {
   try { font = parse(data); m = measure(font); } catch { throw new Error(`${file} is not a font this app can read. Use a TTF or OTF file.`); }
   if (!m.stroke) throw new Error(`${file} has no letters A to Z.`);
   const name = font.getEnglishName('fullName') || font.getEnglishName('fontFamily') || file.replace(/\.[^.]+$/, ''), id = `my:${name}`;
-  files.set(id, data); loaded.set(id, Promise.resolve(font)); faces.delete(id);
+  files.set(id, data); loaded.set(id, Promise.resolve(font)); ready.set(id, font); faces.delete(id);
   const e: FontEntry = { id, name, category: 'mine', weight: 400, ...m };
   mine = [...mine.filter((q) => q.id !== id), e];
   return e;

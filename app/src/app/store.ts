@@ -20,6 +20,8 @@ export interface ScenePart {
   cuts?: Uint32Array;
   /** left out of the print and the view */
   hidden?: boolean;
+  /** text and font the file named for this part */
+  words?: import('../io/types').Words;
   /** id of the text this part was made from */
   text?: string;
   /** the part before text was cut into it; `with` = the paint it had right after, to notice later changes */
@@ -43,6 +45,8 @@ export interface TextEdit {
   /** just placed, or typed over old lettering that was wiped off */
   from: 'edit' | 'new' | 'replace';
   info: { stroke: number; islands: boolean; missing: string[]; tooDeep: boolean; error?: string } | null;
+  /** what was read off the old lettering: `same` font, the `close`st one here, or `none` could be made out */
+  read?: { how: 'same' | 'close' | 'none'; fontId: string; /** name in the file */ named?: string };
 }
 export interface Result {
   gcode: Uint8Array; preview: Preview; report: SliceReport | null;
@@ -88,12 +92,14 @@ export interface DetailInfo { x: number; y: number; round: boolean; thick: numbe
 export type ColorBy = 'feature' | 'layertime' | 'speed' | 'flow' | 'width' | 'fan' | 'tool';
 export interface Toast { id: number; kind: 'info' | 'good' | 'warn' | 'bad'; text: string }
 
-export interface Snap { objects: SceneObject[]; selected: string[] }
+export interface Snap { objects: SceneObject[]; selected: string[]; /** only on steps that changed these */ filaments?: Filament[]; process?: Process }
 export interface State {
   objects: SceneObject[];
   selected: string[];
   /** one piece of the selected object; read it with pickedPart(), which knows when it no longer applies */
   part: string | null;
+  /** goes up with every click on a model, also on the one that is picked already */
+  clicks: number;
   past: Snap[]; future: Snap[];
 
   printer: Printer; filaments: Filament[]; process: Process;
@@ -169,7 +175,7 @@ export const persistable = (s: State): Saved => ({ printer: s.printer, filaments
 function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.getItem(KEY) ?? 'null')); } catch { return {}; } }
 
 export const useApp = create<State>()(() => ({
-  objects: [], selected: [], part: null, past: [], future: [],
+  objects: [], selected: [], part: null, clicks: 0, past: [], future: [],
   ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
   mode: 'prepare', tool: 'move', menu: false, side: 'plate', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
   snap: true, autoDrop: true, uniform: true, showOverhangs: false, clearance: 6,
@@ -247,11 +253,12 @@ export function showLive(objects: SceneObject[], from: SceneObject[]): void {
   queueMicrotask(() => prune(new Set(geosOf([...get().objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...from, ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)]))));
 }
 /** Book what is on the plate now as one step after `from`. */
-export function book(from: Snap): void { set((s) => ({ past: remembered([...s.past.slice(-60), from], s.objects), future: [], stale: true })); }
+export function book(from: Snap): void { lastSetting = ''; set((s) => ({ past: remembered([...s.past.slice(-60), from], s.objects), future: [], stale: true })); }
 
 /** Commit a scene change with undo. */
 export function edit(objects: SceneObject[], selected = get().selected): void {
   typing.settle?.();
+  lastSetting = '';
   const s = get();
   set({
     objects, selected: selected.filter((id) => objects.some((o) => o.id === id)),
@@ -279,19 +286,34 @@ export function editSelected(f: (o: SceneObject) => SceneObject): void {
 }
 /** Apply a transform change and keep the object on the plate if auto-drop is on. */
 export const transformSelected = (f: (o: SceneObject) => SceneObject): void => editSelected((o) => { const q = f(o); return get().autoDrop ? dropped(q) : q; });
+/** The step to go back to, with the settings only if this step is about them. */
+const here = (s: State, like: Snap): Snap => ({ objects: s.objects, selected: s.selected, ...(like.filaments ? { filaments: s.filaments } : {}), ...(like.process ? { process: s.process } : {}) });
+/** Changes to objects show in the 3D view, so go there. */
+const goTo = (s: State, p: Snap): Partial<State> => ({ ...p, stale: true, ...(s.mode === 'preview' && p.objects !== s.objects ? { mode: 'prepare' as const, playing: false } : {}) });
 export function undo(): void {
   if (typing.cancel) { typing.cancel(); return; }
-  const { past, future, objects, selected } = get(), p = past[past.length - 1];
-  if (p) set({ ...p, past: past.slice(0, -1), future: [{ objects, selected }, ...future], stale: true });
+  const s = get(), p = s.past[s.past.length - 1];
+  lastSetting = '';
+  if (p) set({ ...goTo(s, p), past: s.past.slice(0, -1), future: [here(s, p), ...s.future] });
+  if (p?.filaments) fitSlots();
 }
 export function redo(): void {
   if (typing.cancel) return;
-  const { past, future, objects, selected } = get(), f = future[0];
-  if (f) set({ ...f, future: future.slice(1), past: [...past, { objects, selected }], stale: true });
+  const s = get(), f = s.future[0];
+  lastSetting = '';
+  if (f) set({ ...goTo(s, f), future: s.future.slice(1), past: [...s.past, here(s, f)] });
+  if (f?.filaments) fitSlots();
 }
-export const patchProcess = (d: Partial<Process>): void => set((s) => ({ process: { ...s.process, ...d }, stale: true }));
+let lastSetting = '', lastAt = 0;
+/** Make a settings change one step to go back to; dragging a color or a number counts as one. */
+function bookSetting(key: string, was: Pick<Snap, 'filaments' | 'process'>): void {
+  const t = Date.now(), same = key === lastSetting && t - lastAt < 1500;
+  lastSetting = key; lastAt = t;
+  if (!same && !typing.cancel) set((s) => ({ past: [...s.past.slice(-60), { objects: s.objects, selected: s.selected, ...was }], future: [] }));
+}
+export const patchProcess = (d: Partial<Process>): void => { bookSetting(`p ${Object.keys(d)}`, { process: get().process }); set((s) => ({ process: { ...s.process, ...d }, stale: true })); };
 export const patchPrinter = (d: Partial<Printer>): void => set((s) => ({ printer: { ...s.printer, ...d }, stale: true }));
-export const patchFilament = (i: number, d: Partial<Filament>): void => set((s) => ({ filaments: s.filaments.map((f, k) => (k === i ? { ...f, ...d } : f)), stale: true }));
+export const patchFilament = (i: number, d: Partial<Filament>): void => { bookSetting(`f${i} ${Object.keys(d)}`, { filaments: get().filaments }); set((s) => ({ filaments: s.filaments.map((f, k) => (k === i ? { ...f, ...d } : f)), stale: true })); };
 
 export const addEvent = (e: Omit<LayerEvent, 'id'>): void => set((s) => ({ events: [...s.events.filter((q) => Math.abs(q.z - e.z) > 0.01 || q.kind !== e.kind), { ...e, id: `${Date.now().toString(36)}${s.events.length}` }].sort((a, b) => a.z - b.z), stale: true }));
 export const removeEvent = (id: string): void => set((s) => ({ events: s.events.filter((e) => e.id !== id), stale: true }));

@@ -1,5 +1,5 @@
 /** Right-hand parameter panel: presets on top, then sections generated from schema.ts. */
-import { ChevronDown, ChevronRight, Download, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Info, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { deletePreset, exportProfile, importFiles, savePreset } from '../app/actions';
 import { fitSlots, get, patchFilament, patchPrinter, patchProcess, set, useApp } from '../app/store';
@@ -9,7 +9,7 @@ import { Field, FILAMENT_SECTIONS, PRINTER_SECTIONS, PROCESS_SECTIONS, Section }
 
 type Any = Record<string, unknown>;
 
-export function Sidebar({ phone }: { phone?: boolean }) {
+export function Sidebar({ phone, about }: { phone?: boolean; about?: () => void }) {
   const tab = useApp((s) => s.tab), basic = useApp((s) => s.basic);
   const [q, setQ] = useState('');
   return (
@@ -31,6 +31,7 @@ export function Sidebar({ phone }: { phone?: boolean }) {
         {tab === 'process' && <ProcessForm q={q} basic={basic} />}
         {tab === 'filament' && <FilamentForm q={q} basic={basic} />}
         {tab === 'printer' && <PrinterForm q={q} basic={basic} />}
+        {about && <button type="button" onClick={about} className="mx-3 mt-4 flex h-11 items-center gap-2 rounded-md px-2 text-dim hover:bg-raise hover:text-ink"><Info size={17} />About ApexSlice</button>}
       </div>
     </aside>
   );

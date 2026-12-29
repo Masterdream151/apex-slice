@@ -1,4 +1,7 @@
 /** Overlays of the Prepare view: tool rail, tool settings, plate contents. */
+import { lettersAt, live, openText } from '../app/text';
+import { fontOf } from '../fonts/fontRegistry';
+import { hooks } from '../app/slicer';
 import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -30,24 +33,36 @@ const TOOLS: Entry[][] = [
   [['paint', 'Paint filaments (P)', <Brush size={18} />]],
 ];
 
+/** One step back and forward again. In the top bar, so they are there whatever is open. */
+export function BackForward({ words }: { words?: boolean }) {
+  const past = useApp((s) => s.past.length > 0 || !!s.text), future = useApp((s) => s.future.length > 0 && !s.text), busy = useApp((s) => !!s.busy);
+  const b = 'flex h-8 items-center justify-center gap-1.5 text-ink hover:bg-raise disabled:cursor-default disabled:text-faint disabled:hover:bg-transparent pointer-coarse:h-11';
+  return (
+    <span role="group" aria-label="Back and forward" className="flex shrink-0 overflow-hidden rounded-md border border-line2">
+      <button type="button" aria-label="Back (undo)" title="Back: undo the last change (Ctrl Z)" disabled={!past || busy} onClick={undo} className={cx(b, words ? 'px-2.5' : 'w-9')}><Undo2 size={18} />{words && 'Back'}</button>
+      <span className="w-px bg-line2" />
+      <button type="button" aria-label="Forward (redo)" title="Forward: bring back what you undid (Ctrl Y)" disabled={!future || busy} onClick={redo} className={cx(b, words ? 'px-2.5' : 'w-9')}>{words && 'Forward'}<Redo2 size={18} /></button>
+    </span>
+  );
+}
+
 /** `row` lays the rail out horizontally for phones; tapping the active tool there toggles its settings. */
 export function ToolRail({ row, onTool, extra }: { row?: boolean; onTool?: (t: Tool, again: boolean) => void; extra?: React.ReactNode }) {
   const rule = (k: string) => <span key={k} className={cx('shrink-0 bg-line', row ? 'mx-1 my-2 w-px self-stretch' : 'mx-1.5 my-1 h-px')} />;
-  const tool = useApp((s) => s.tool), any = useApp((s) => s.objects.length > 0), past = useApp((s) => s.past.length), future = useApp((s) => s.future.length), busy = useApp((s) => !!s.busy);
+  const tool = useApp((s) => s.tool), any = useApp((s) => s.objects.length > 0), busy = useApp((s) => !!s.busy);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => { if (row) bar.current?.querySelector('[aria-pressed="true"][data-tool]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }, [row, tool]);
-  const back = <IconButton icon={<Undo2 size={18} />} label="Undo (Ctrl Z)" disabled={!past || busy} onClick={undo} />, forth = <IconButton icon={<Redo2 size={18} />} label="Redo (Ctrl Y)" disabled={!future || busy} onClick={redo} />;
   const bin = <IconButton icon={<Trash2 size={18} />} label="Delete (Del)" danger className="!text-red" disabled={!any || busy} onClick={removeSelected} />;
   const tools = TOOLS.map((g, k) => [k ? rule(`r${k}`) : null, ...g.map(([t, l, i]) => <IconButton key={t} tool icon={i} label={l} on={tool === t} disabled={!any || busy} onClick={() => { onTool?.(t, tool === t); set({ tool: t, ...(row ? {} : { menu: true }) }); if (!get().selected.length && get().objects.length) set({ selected: [get().objects[0].id] }); }} />)]);
-  if (row) return ( // undo stays in reach while the tools scroll
+  if (row) return (
     <div className="card pointer-events-auto flex items-center gap-0.5 p-1" role="toolbar" aria-label="Tools">
-      {extra}{bin}{back}{future > 0 && forth}{rule('h')}
+      {extra}{bin}{rule('h')}
       <div ref={bar} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">{tools}</div>
     </div>
   );
   return (
     <div className="card see pointer-events-auto flex h-fit flex-col gap-0.5 p-1 [@media(max-height:800px)]:[&_button]:size-[30px] [@media(max-height:640px)]:[&_button]:!size-[24px]" role="toolbar" aria-label="Tools" aria-orientation="vertical">
-      {tools}{rule('h')}{back}{forth}{rule('d')}{bin}
+      {tools}{rule('d')}{bin}
     </div>
   );
 }
@@ -370,6 +385,7 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
         {p && <IconButton size="sm" icon={p.hidden ? <EyeOff size={15} /> : <Eye size={15} />} label={p.hidden ? 'Show and print this piece' : 'Hide this piece and leave it out of the print'} onClick={() => toggleHidden(o, p)} />}
         {p && <IconButton size="sm" icon={<Trash2 size={15} />} danger label="Delete this piece" onClick={() => void removePart(o, p)} />}
       </div>
+      {piece && <Writing o={o} p={piece} />}
       {piece && used.length === 1 && <Filaments piece={piece} onPick={(to) => setPartSlot(o.id, piece.id, to)} />}
       {piece && used.length > 1 && (
         <div className="mb-2 space-y-1">
@@ -385,6 +401,28 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
         <dt className="text-faint">Triangles</dt><dd className="text-right">{trisOf(all).toLocaleString()}</dd>
       </dl>
     </div>
+  );
+}
+/** Words on the picked piece, with the font they are in, and the way to change them. */
+function Writing({ o, p }: { o: SceneObject; p: ScenePart }) {
+  const clicks = useApp((s) => s.clicks), [l, setL] = useState<{ text: string; font: string; open: () => void } | null>(null);
+  useEffect(() => {
+    setL(null);
+    const c = p.text ? o.texts?.find((t) => t.id === p.text) : undefined;
+    if (c && live(o, c)) { setL({ text: c.text, font: fontOf(c.fontId).name, open: () => openText(o, c, { from: 'edit' }) }); return; }
+    if ((geos.get(p.geo)?.tris ?? 1e9) > 25e4) return;
+    const t = setTimeout(() => { // once the click itself has been answered
+      const q = hooks.letters?.(o, p), r = q && lettersAt(q, true);
+      if (q && r?.sure) setL({ text: r.reading!.text, font: fontOf(r.reading!.fontId).name, open: () => hooks.rewrite?.(q) });
+    }, 90);
+    return () => clearTimeout(t);
+  }, [o, p, clicks]);
+  if (!l) return null;
+  return (
+    <button type="button" onClick={l.open} className="mb-2.5 flex w-full items-center gap-2 rounded-md border border-cyan/45 bg-cyan/10 px-2.5 py-1.5 text-left hover:bg-cyan/20 pointer-coarse:py-2">
+      <Type size={17} className="shrink-0 text-cyan" />
+      <span className="min-w-0 flex-1"><span className="block font-semibold text-cyan">Edit text</span><span className="block truncate text-[13px] text-dim">{l.text.replace(/\n/g, ' ')}, {l.font}</span></span>
+    </button>
   );
 }
 function NameField({ name, label, onName }: { name: string; label: string; onName: (n: string) => void }) {

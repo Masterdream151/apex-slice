@@ -5,7 +5,7 @@
  * assignment and face painting.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { ImportedObject, ImportedPart } from './types';
+import { ImportedObject, ImportedPart, Words } from './types';
 
 type M = number[]; // 4×3, row-vector convention: p' = p·M
 const ID: M = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -89,8 +89,16 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
 
   // ---- slicer metadata ----------------------------------------------------
   const names = new Map<string, string>(), objTool = new Map<string, number>(), partTool = new Map<string, number>(), partName = new Map<string, string>();
-  const volumes = new Map<string, { a: number; b: number; tool: number; name: string }[]>();
+  const volumes = new Map<string, { a: number; b: number; tool: number; name: string; words?: Words }[]>();
   const meta = (e: Element, key: string): string | null => { for (const m of kids(e, 'metadata')) if (m.getAttribute('key') === key) return m.getAttribute('value') ?? m.textContent; return null; };
+  const partWords = new Map<string, Words>();
+  /** Bambu Studio writes <text_info>, OrcaSlicer and PrusaSlicer <slic3rpe:text>. */
+  const wordsOf = (e: Element): Words | undefined => {
+    for (const q of [...kids(e, 'text_info'), ...kids(e, 'text')]) {
+      const text = q.getAttribute('text')?.replace(/\r/g, ''), v = (n: string): string => q.getAttribute(n) ?? '', style = v('style_name'), font = v('font_name') || v('family') || v('face_name') || style;
+      if (text?.trim()) return { text, font, bold: v('bold') === '1' || /bold|black|heavy/i.test(`${font} ${style} ${v('style')} ${v('weight')}`) };
+    }
+  };
   const orca = file('Metadata/model_settings.config');
   if (orca) for (const o of kids(xml(orca).documentElement, 'object')) {
     const id = o.getAttribute('id')!, n = meta(o, 'name'), t = meta(o, 'extruder');
@@ -100,6 +108,8 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
       const k = id + '/' + p.getAttribute('id'), pt = meta(p, 'extruder'), pn = meta(p, 'name');
       if (pt) partTool.set(k, +pt);
       if (pn) partName.set(k, pn);
+      const w = wordsOf(p);
+      if (w) partWords.set(k, w);
       const sub = p.getAttribute('subtype');
       if (sub && sub !== 'normal_part') partTool.set(k, -1); // modifiers, negative volumes, support blockers are not geometry
     }
@@ -109,7 +119,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
     const id = o.getAttribute('id')!, n = meta(o, 'name'), t = meta(o, 'extruder');
     if (n) names.set(id, n);
     if (t) objTool.set(id, +t);
-    volumes.set(id, kids(o, 'volume').map((v) => ({ a: +v.getAttribute('firstid')!, b: +v.getAttribute('lastid')!, tool: +(meta(v, 'extruder') ?? 0), name: meta(v, 'name') ?? '' })));
+    volumes.set(id, kids(o, 'volume').map((v) => ({ a: +v.getAttribute('firstid')!, b: +v.getAttribute('lastid')!, tool: +(meta(v, 'extruder') ?? 0), name: meta(v, 'name') ?? '', words: wordsOf(v) })));
   }
 
   // Colours from plain CAD exports are mapped to slots in order of appearance.
@@ -136,7 +146,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
       const pn = partName.get(it.id + '/' + id) || o.name || label;
       const vol = volumes.get(it.id);
       if (vol && vol.length > 1 && depth === 0) {
-        for (const v of vol) parts.push({ name: v.name || pn, positions: pos.slice(v.a * 9, (v.b + 1) * 9), slot: Math.max(0, (v.tool || base || 1) - 1), paint: o.mesh.paint?.slice(v.a, v.b + 1) });
+        for (const v of vol) parts.push({ name: v.name || pn, positions: pos.slice(v.a * 9, (v.b + 1) * 9), slot: Math.max(0, (v.tool || base || 1) - 1), paint: o.mesh.paint?.slice(v.a, v.b + 1), words: v.words });
         return;
       }
       let paint = o.mesh.paint, slot = base ? base - 1 : undefined;
@@ -147,7 +157,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
         if (set.size === 1) slot = slotOf([...set][0]);
         else { paint = Uint8Array.from(o.mesh.colors, (c) => slotOf(c ?? o.mesh!.color ?? '#cccccc') + 1); slot = paint[0] - 1; }
       } else if (slot === undefined && o.mesh.color) slot = slotOf(o.mesh.color);
-      parts.push({ name: pn, positions: pos, slot: slot === undefined ? undefined : Math.min(slot, slots - 1), paint });
+      parts.push({ name: pn, positions: pos, slot: slot === undefined ? undefined : Math.min(slot, slots - 1), paint, words: partWords.get(it.id + '/' + id) });
     };
     walk(it.path, it.id, it.m, 0);
     if (parts.length) out.push({ name: label, parts });
