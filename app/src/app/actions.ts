@@ -12,11 +12,12 @@ import { arrange } from './arrange';
 import { centre, footprint, geos, register, shells, uid } from './geometry';
 import type { TextConfig } from '../geometry/textBuilder';
 import { bodyOf, busy, solid } from './model';
+import { clonePart, current, mirrorPart, removePart } from './parts';
 import { axis, moveText, scaleText } from './textframe';
 import { savedText, saveFile } from './save';
 import { hooks, openGcode } from './slicer';
 import { twin } from './text';
-import { boxOfObject, dropped, edit, editSelected, fitSlots, get, matrixOf, persistable, restore, SceneObject, set, toast, transformSelected, typing } from './store';
+import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, persistable, restore, SceneObject, set, toast, transformSelected, typing } from './store';
 
 /** Turn an imported mesh into a plate object, centred on the bed and resting at Z = 0. */
 export function addObject(src: ImportedObject, opts: { sample?: string; select?: boolean } = {}): SceneObject {
@@ -124,18 +125,18 @@ export async function importFiles(files: Iterable<File>): Promise<void> {
       for (const o of list) { names.push(o.name); for (const p of o.parts) { meshes++; count += p.positions.length / 9; } }
     } catch (e) { const m = e instanceof Error ? e.message : String(e); bad.push(`${f.name}: ${m.replace(/\.$/, '')}.`); }
   }
-  if (names.length) toast(`Imported ${names.length > 1 ? `${names.length} objects` : names[0]}: ${meshes} ${meshes > 1 ? 'meshes' : 'mesh'}, ${Math.round(count).toLocaleString()} triangles.`, 'good', 4500);
+  if (names.length) toast(`Imported ${names.length > 1 ? `${names.length} objects` : names[0]}: ${meshes > names.length ? `${meshes} pieces, ` : ''}${Math.round(count).toLocaleString()} triangles.${meshes > names.length ? ' Click a piece to edit just that one.' : ''}`, 'good', meshes > names.length ? 7000 : 4500);
   if (bad.length) toast(`Could not import ${bad.slice(0, 4).join(' ')}${bad.length > 4 ? ` And ${bad.length - 4} more.` : ''}`, 'bad', 9000 + 1500 * bad.length);
 }
 
 /** A plate saved by this app: parts return to their places, settings come along. */
 function openProject(plan: string, buf: ArrayBuffer, name: string): void {
-  let saved: Parameters<typeof restore>[0], texts: unknown;
-  try { ({ saved, texts } = JSON.parse(plan)); } catch { saved = undefined; }
+  let saved: Parameters<typeof restore>[0], texts: unknown, hidden: unknown;
+  try { ({ saved, texts, hidden } = JSON.parse(plan)); } catch { saved = undefined; }
   if (saved) { const { myPrinters: _a, myFilaments: _b, myProcesses: _c, ...rest } = restore(saved); set({ ...rest, stale: true }); }
   const list = parse3MF(buf, name, Math.max(1, get().printer.slots)).map((src, k): SceneObject => {
     const { mid } = centre(src);
-    return unpackTexts({ id: uid('o'), name: src.name, parts: src.parts.map((p) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: p.slot ?? 0, paint: p.paint })), pos: [mid.x, mid.y, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
+    return unpackTexts({ id: uid('o'), name: src.name, parts: src.parts.map((p, i) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: p.slot ?? 0, paint: p.paint, hidden: (Array.isArray(hidden) && Array.isArray(hidden[k]) && hidden[k].includes(i)) || undefined })), pos: [mid.x, mid.y, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
   });
   edit(list, []);
   set({ mode: 'prepare', tool: 'move' });
@@ -175,12 +176,14 @@ const outgoing = (list: SceneObject[]): OutObject[] => list.map((o) => ({ name: 
 /** Save shapes: chosen objects or the whole plate as STL, or everything with filaments and settings as 3MF. */
 export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate'): Promise<void> {
   await typing.finish?.();
-  const s = get(), list = what === 'selected' ? s.objects.filter((o) => s.selected.includes(o.id)) : s.objects;
-  if (!list.length) { toast('There is nothing to save yet.', 'info'); return; }
+  const s = get(), one = kind === 'stl' && what === 'selected' ? current() : null, chosen = what === 'selected' ? s.objects.filter((o) => s.selected.includes(o.id)) : s.objects;
+  // An STL holds what would be printed; a project keeps hidden pieces and says that they are hidden.
+  const list = one ? [{ ...one.o, name: one.p.name, parts: [one.p] }] : kind === '3mf' ? chosen : chosen.filter((o) => o.parts.some((p) => !p.hidden)).map((o) => ({ ...o, parts: shownParts(o) }));
+  if (!list.length) { toast(chosen.length ? 'Every piece is hidden. Show at least one to save it.' : 'There is nothing to save yet.', 'info'); return; }
   const name = safeName(list.length > 1 ? `${list[0].name} +${list.length - 1}` : list[0].name);
   const data = await busy('Preparing the file', async () => {
     await new Promise((r) => setTimeout(r, 30)); // let the interface show it
-    if (kind === '3mf') return write3MF(outgoing(list), s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), texts: list.map(packTexts) }));
+    if (kind === '3mf') return write3MF(outgoing(list), s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
     const out = await Promise.all(outgoing(list).map((o, i) => fused(o, list[i])));
     // Around the origin and standing on Z = 0, as other programs expect.
     const b = new THREE.Box3(), c = new THREE.Vector3();
@@ -198,6 +201,8 @@ export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate
 
 /** Delete what is selected; a lone object needs no selecting first. */
 export function removeSelected(): void {
+  const one = current();
+  if (one) { void removePart(one.o, one.p); return; }
   const s = get(), out = s.objects.length === 1 ? s.objects : s.objects.filter((o) => s.selected.includes(o.id));
   if (!out.length) { if (s.objects.length) toast('Pick the object you want to delete first.', 'info', 3000); return; }
   edit(s.objects.filter((o) => !out.includes(o)), []);
@@ -205,6 +210,8 @@ export function removeSelected(): void {
 }
 export function clearPlate(): void { if (get().objects.length) edit([], []); }
 export function cloneSelected(n = 1): void {
+  const one = current();
+  if (one) { clonePart(one.o, one.p, n); return; }
   const s = get(), src = s.objects.filter((o) => s.selected.includes(o.id));
   if (!src.length) return;
   let all = s.objects;
@@ -222,12 +229,14 @@ export function cloneSelected(n = 1): void {
 export function autoArrange(): void {
   const s = get();
   if (!s.objects.length) return;
-  const r = arrange(s.objects.map((o) => ({ id: o.id, hull: footprint(o.parts.map((p) => p.geo), matrixOf(o)) })), s.printer.bedX, s.printer.bedY, s.clearance);
+  const r = arrange(s.objects.map((o) => ({ id: o.id, hull: footprint(shownParts(o).map((p) => p.geo), matrixOf(o)) })), s.printer.bedX, s.printer.bedY, s.clearance);
   edit(s.objects.map((o) => { const p = r.placed.get(o.id); return dropped(p ? { ...o, pos: [p[0], p[1], o.pos[2]] } : o); }));
   hooks.fit?.();
   if (r.failed.length) toast(`${r.failed.length} ${r.failed.length > 1 ? 'objects do' : 'object does'} not fit on the plate with ${s.clearance} mm clearance.`, 'warn');
 }
 export function mirror(axis: 0 | 1 | 2): void {
+  const one = current();
+  if (one) { mirrorPart(one.o, one.p, axis); return; }
   transformSelected((o) => {
     // Mirror in bed space: M = Mirror · R · S. For a pure reflection this equals conjugating R and flipping one scale sign.
     const q = new THREE.Quaternion(...o.quat);

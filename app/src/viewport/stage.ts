@@ -11,7 +11,8 @@ import { geos, tree } from '../app/geometry';
 import { inTurn } from '../app/model';
 import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
 import { hooks } from '../app/slicer';
-import { boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, SceneObject, ScenePart, set, State, useApp } from '../app/store';
+import { boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, pickedPart, SceneObject, ScenePart, set, shownParts, State, useApp } from '../app/store';
+import { boxOfPart, transformPart } from '../app/parts';
 import { buildBed, buildNozzle, disposeTree } from './bed';
 import { DetailTool } from './detailtool';
 import { EdgeTool } from './edgetool';
@@ -210,8 +211,8 @@ export class Stage implements View {
   private sync(s: State, p: State | null): void {
     const ch = (k: keyof State): boolean => !p || s[k] !== p[k];
     if (ch('printer') && (!p || s.printer.bedX !== p.printer.bedX || s.printer.bedY !== p.printer.bedY || s.printer.bedZ !== p.printer.bedZ)) { this.syncBed(s); if (p) this.home(); }
-    if (ch('objects') || ch('filaments') || ch('selected') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || (s.showOverhangs && ch('process'))) this.syncModels(s);
-    if (ch('selected') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
+    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || (s.showOverhangs && ch('process'))) this.syncModels(s);
+    if (ch('selected') || ch('part') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
     if (ch('tool')) this.syncBrackets(s);
     if (p && this.tool) this.tool.sync(s, p);
     if (ch('result')) { if (s.result) { this.paths.load(s.result.preview, s.result.filaments, s.colorBy); if (!s.result.report) this.home(); } else this.paths.dispose(); }
@@ -234,7 +235,7 @@ export class Stage implements View {
   private syncModels(s: State): void {
     const live = new Set(s.objects.map((o) => o.id));
     for (const [id, m] of this.meshes) if (!live.has(id)) { this.models.remove(m.node); for (const q of m.parts.values()) this.freePart(q); this.meshes.delete(id); }
-    const sel = new Set(s.selected);
+    const sel = new Set(s.selected), one = pickedPart(s);
     for (const o of s.objects) {
       let rec = this.meshes.get(o.id);
       if (!rec) { rec = { node: new THREE.Group(), parts: new Map(), obj: o }; rec.node.matrixAutoUpdate = false; rec.node.userData.id = o.id; this.models.add(rec.node); this.meshes.set(o.id, rec); }
@@ -247,12 +248,15 @@ export class Stage implements View {
         let m = rec.parts.get(q.id);
         if (!m || m.userData.geo !== q.geo) { if (m) { rec.node.remove(m); this.freePart(m); } m = this.makePart(q); rec.parts.set(q.id, m); rec.node.add(m); }
         m.userData.object = o.id; m.userData.part = q.id; m.userData.textConfig = q.text ? o.texts?.find((t) => t.id === q.text) : undefined;
+        if (!this.dragging) { m.matrix.identity(); m.matrixWorldNeedsUpdate = true; }
+        m.visible = !q.hidden;
+        this.outline(m, one?.p.id === q.id && s.mode === 'prepare');
         this.paintPart(m, q, s);
         const mat = m.material, painted = !!q.paint;
         mat.vertexColors = painted;
         const base = bad ? '#ff5a67' : painted ? '#ffffff' : s.filaments[Math.min(q.slot, s.filaments.length - 1)]?.color ?? '#cccccc';
         mat.color.set(base);
-        mat.emissive.set(sel.has(o.id) && s.mode === 'prepare' ? '#0b3a44' : '#000000');
+        mat.emissive.set(s.mode !== 'prepare' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
         const ghost = s.mode === 'preview';
         mat.transparent = ghost; mat.opacity = ghost ? 0.12 : 1; mat.depthWrite = !ghost;
         mat.userData.over.value = s.showOverhangs && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
@@ -277,10 +281,21 @@ export class Stage implements View {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDown;\nuniform float uOver;').replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));');
     };
     const m = new THREE.Mesh(g.geometry, mat) as PartMesh;
-    m.userData.geo = q.geo; m.receiveShadow = true;
+    m.userData.geo = q.geo; m.receiveShadow = true; m.matrixAutoUpdate = false;
     return m;
   }
-  private freePart(m: PartMesh): void { m.material.dispose(); this.freeOwn(m); }
+  /** Bright edges around the one piece that is picked, so that it stands out whatever its color. */
+  private outline(m: PartMesh, on: boolean): void {
+    const old = m.children[0] as THREE.LineSegments | undefined;
+    if (!!old === on) return;
+    if (old) { m.remove(old); old.geometry.dispose(); (old.material as THREE.Material).dispose(); return; }
+    const g = geos.get(m.userData.geo as string)!;
+    if (g.tris > 80000) return; // the glow and the corner marks have to do
+    const l = new THREE.LineSegments(new THREE.EdgesGeometry(g.geometry, 28), new THREE.LineBasicMaterial({ color: 0x22e6ff }));
+    l.raycast = () => undefined;
+    m.add(l);
+  }
+  private freePart(m: PartMesh): void { this.outline(m, false); m.material.dispose(); this.freeOwn(m); }
   /** Dispose a private geometry without touching the position buffers it shares with others. */
   private freeOwn(m: PartMesh): void { if (!m.userData.own) return; m.geometry.deleteAttribute('position'); m.geometry.deleteAttribute('normal'); m.geometry.dispose(); m.userData.own = false; m.userData.paint = undefined; }
 
@@ -314,9 +329,10 @@ export class Stage implements View {
   /** Corner brackets around each selected object, like selection marks in CAD. */
   private syncBrackets(s: State): void {
     const v: number[] = [];
+    const one = pickedPart(s);
     if (s.mode === 'prepare' && !this.shapers[s.tool]) for (const o of s.objects) if (s.selected.includes(o.id)) {
-      const rec = this.meshes.get(o.id);
-      const b = this.dragging && rec ? new THREE.Box3().setFromObject(rec.node, false) : boxOfObject(o);
+      const rec = this.meshes.get(o.id), q = one && rec?.parts.get(one.p.id);
+      const b = this.dragging && rec ? new THREE.Box3().setFromObject(q || rec.node, false) : one ? boxOfPart(one.o, one.p) : boxOfObject(o);
       const e = 1.2, x = [b.min.x - e, b.max.x + e], y = [b.min.y - e, b.max.y + e], z = [Math.max(0.05, b.min.z - e), b.max.z + e];
       const k = Math.min(8, Math.min(x[1] - x[0], y[1] - y[0], z[1] - z[0]) * 0.28);
       for (const i of [0, 1]) for (const j of [0, 1]) for (const l of [0, 1]) {
@@ -373,7 +389,7 @@ export class Stage implements View {
     disposeTree(this.flats); this.flats.clear(); this.flatHover = null;
     if (s.mode === 'prepare' && s.tool === 'flat') for (const o of s.objects) if (!s.selected.length || s.selected.includes(o.id)) {
       const mat = new THREE.MeshBasicMaterial({ color: 0x22e6ff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
-      for (const f of hullFacets(o.parts.map((q) => q.geo), matrixOf(o))) { const m = facetMesh(f, mat.clone()); m.userData.object = o.id; this.flats.add(m); }
+      for (const f of hullFacets(shownParts(o).map((q) => q.geo), matrixOf(o))) { const m = facetMesh(f, mat.clone()); m.userData.object = o.id; this.flats.add(m); }
     }
     if (!one || !mode) { this.gizmo.detach(); return; }
     if (this.dragging) return;
@@ -384,17 +400,32 @@ export class Stage implements View {
     this.gizmo.attach(this.pivot);
   }
   private placePivot(s: State): void {
-    const b = new THREE.Box3();
+    const b = new THREE.Box3(), one = pickedPart(s);
     const sel = s.objects.filter((o) => s.selected.includes(o.id));
-    for (const o of sel) b.union(boxOfObject(o));
+    for (const o of sel) b.union(one ? boxOfPart(one.o, one.p) : boxOfObject(o));
     b.getCenter(this.pivot.position);
-    if (sel.length === 1) { this.pivot.position.set(...sel[0].pos); this.pivot.quaternion.set(...sel[0].quat); } else this.pivot.quaternion.identity();
+    if (one) this.pivot.quaternion.set(...one.o.quat);
+    else if (sel.length === 1) { this.pivot.position.set(...sel[0].pos); this.pivot.quaternion.set(...sel[0].quat); } else this.pivot.quaternion.identity();
     if (s.tool !== 'scale') this.pivot.quaternion.identity();
     this.pivot.scale.set(1, 1, 1);
     this.pivot.updateMatrixWorld();
   }
   private dragging = false;
-  private start: { inv: THREE.Matrix4; items: { id: string; m: THREE.Matrix4 }[] } | null = null;
+  private start: { inv: THREE.Matrix4; items: { id: string; m: THREE.Matrix4 }[]; /** only this piece moves */ one: { o: SceneObject; p: ScenePart } | null; by: THREE.Matrix4 } | null = null;
+  /** Show the change `d` (bed space) while a handle or the part itself is dragged. */
+  private preview(d: THREE.Matrix4): void {
+    const st = this.start!, one = st.one;
+    st.by.copy(d);
+    if (one) { const m = this.meshes.get(one.o.id)?.parts.get(one.p.id), n = matrixOf(one.o); if (m) { m.matrix.copy(n).invert().multiply(d).multiply(n); m.matrixWorldNeedsUpdate = true; } }
+    else for (const it of st.items) { const r = this.meshes.get(it.id); if (r) { r.node.matrix.multiplyMatrices(d, it.m); r.node.matrixWorldNeedsUpdate = true; } }
+    this.models.updateMatrixWorld(true);
+    this.syncBrackets(get());
+    this.invalidate();
+  }
+  private finish(st: NonNullable<Stage['start']>): void {
+    if (!st.one) { this.commit(st.items.map((i) => i.id)); return; }
+    if (st.by.equals(new THREE.Matrix4())) this.sync(get(), null); else transformPart(st.one.o, st.one.p, st.by);
+  }
   private beginGizmo(): void {
     const s = get();
     this.press = null; // on touch screens our own handler sees the handle first
@@ -404,7 +435,7 @@ export class Stage implements View {
     this.gizmo.setTranslationSnap(s.snap ? 1 : null);
     this.gizmo.setScaleSnap(s.snap ? 0.05 : null);
     this.pivot.updateMatrixWorld();
-    this.start = { inv: this.pivot.matrixWorld.clone().invert(), items: s.objects.filter((o) => s.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })) };
+    this.start = { inv: this.pivot.matrixWorld.clone().invert(), items: s.objects.filter((o) => s.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })), one: pickedPart(s), by: new THREE.Matrix4() };
   }
   private applyGizmo(): void {
     if (this.tool) { this.tool.gizmoMove?.(); this.invalidate(); return; }
@@ -416,18 +447,14 @@ export class Stage implements View {
       else k.set(Math.max(0.01, Math.abs(k.x)), Math.max(0.01, Math.abs(k.y)), Math.max(0.01, Math.abs(k.z)));
     }
     this.pivot.updateMatrixWorld();
-    const d = new THREE.Matrix4().multiplyMatrices(this.pivot.matrixWorld, this.start.inv);
-    for (const it of this.start.items) { const r = this.meshes.get(it.id); if (r) { r.node.matrix.multiplyMatrices(d, it.m); r.node.matrixWorldNeedsUpdate = true; } }
-    this.models.updateMatrixWorld(true);
-    this.syncBrackets(s);
-    this.invalidate();
+    this.preview(new THREE.Matrix4().multiplyMatrices(this.pivot.matrixWorld, this.start.inv));
   }
   private endGizmo(): void {
     if (this.tool) { this.tool.gizmoEnd?.(); return; }
     const st = this.start;
     this.dragging = false; this.start = null;
     if (!st) return;
-    this.commit(st.items.map((i) => i.id));
+    this.finish(st);
   }
   /** Read transforms back from the scene into the store. */
   private commit(ids: string[]): void {
@@ -458,7 +485,7 @@ export class Stage implements View {
   /* ---------------------------------------------------------------- */
 
   private ray = new THREE.Raycaster();
-  private press: { x: number; y: number; id: string | null; hit: THREE.Vector3 | null; moved: boolean; drag: boolean; add: boolean } | null = null;
+  private press: { x: number; y: number; id: string | null; part: string | null; hit: THREE.Vector3 | null; moved: boolean; drag: boolean; add: boolean } | null = null;
   private stroke: { object: string; part: ScenePart; mesh: PartMesh; skin: Skin; paint: Uint8Array; x: number; y: number } | null = null;
 
   private aim(x: number, y: number): void {
@@ -466,7 +493,7 @@ export class Stage implements View {
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
     (this.ray as unknown as { firstHitOnly: boolean }).firstHitOnly = true;
   }
-  pickAt(x: number, y: number): THREE.Intersection | null { this.aim(x, y); return this.ray.intersectObject(this.models, true)[0] ?? null; }
+  pickAt(x: number, y: number): THREE.Intersection | null { this.aim(x, y); return this.ray.intersectObject(this.models, true).find((h) => h.object.visible) ?? null; }
   private pick(e: PointerEvent): THREE.Intersection | null { return this.pickAt(e.clientX, e.clientY); }
 
   private down = (e: PointerEvent): void => {
@@ -477,19 +504,22 @@ export class Stage implements View {
       const r = this.canvas.getBoundingClientRect();
       (this.gizmo as unknown as { pointerHover(p: { x: number; y: number; button: number }): void }).pointerHover({ x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1, button: 0 });
     }
-    if (this.gizmo.axis && (this.gizmo as unknown as { enabled: boolean }).enabled && this.gizmo.object) return; // on a gizmo handle
-    const hit = this.pick(e), id = (hit?.object.userData.object as string) ?? null;
+    if (this.gizmo.axis && (this.gizmo as unknown as { enabled: boolean }).enabled && this.gizmo.object) { this.through = this.tool ? null : { x: e.clientX, y: e.clientY }; return; } // on a gizmo handle
+    this.through = null;
+    const hit = this.pick(e), id = (hit?.object.userData.object as string) ?? null, part = (hit?.object.userData.part as string) ?? null;
     if (this.tool) {
       if (this.tool.down(e, hit)) { this.shaping = true; this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); }
-      this.press = { x: e.clientX, y: e.clientY, id, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false };
+      this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false };
       return;
     }
     if (s.tool === 'paint' && hit && id) { this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); this.beginStroke(hit, e); return; }
-    const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || s.selected.includes(id));
-    this.press = { x: e.clientX, y: e.clientY, id, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey };
+    const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || (s.selected.includes(id) && (pickedPart(s)?.p.id ?? part) === part));
+    this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey };
     if (canDrag) this.orbit.enabled = false;
   };
   private shaping = false;
+  /** where a handle was pressed: a click without a drag is meant for what lies under it */
+  private through: { x: number; y: number } | null = null;
   private move = (e: PointerEvent): void => {
     const s = get();
     if (this.tool && s.mode === 'prepare') {
@@ -517,11 +547,12 @@ export class Stage implements View {
     if (!p.moved) {
       p.moved = true;
       if (p.drag && p.id) {
-        if (!s.selected.includes(p.id)) set({ selected: [p.id] });
+        // Only the piece that is lit up moves by itself; anything else takes its whole object along.
+        if (!s.selected.includes(p.id)) set({ selected: [p.id], part: null }); else if (pickedPart(s) && pickedPart(s)!.p.id !== p.part) set({ part: null });
         const t = get();
         this.dragging = true;
         this.gizmo.detach();
-        this.start = { inv: new THREE.Matrix4(), items: t.objects.filter((o) => t.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })) };
+        this.start = { inv: new THREE.Matrix4(), items: t.objects.filter((o) => t.selected.includes(o.id)).map((o) => ({ id: o.id, m: matrixOf(o) })), one: pickedPart(t), by: new THREE.Matrix4() };
         this.canvas.setPointerCapture(e.pointerId);
       }
     }
@@ -532,32 +563,37 @@ export class Stage implements View {
       if (!at) return;
       let dx = at.x - p.hit.x, dy = at.y - p.hit.y;
       if (s.snap) { dx = Math.round(dx); dy = Math.round(dy); }
-      const d = new THREE.Matrix4().makeTranslation(dx, dy, 0);
-      for (const it of this.start.items) { const r = this.meshes.get(it.id); if (r) { r.node.matrix.multiplyMatrices(d, it.m); r.node.matrixWorldNeedsUpdate = true; } }
-      this.models.updateMatrixWorld(true);
-      this.syncBrackets(get());
-      this.invalidate();
+      this.preview(new THREE.Matrix4().makeTranslation(dx, dy, 0));
     }
   };
   private up = (e: PointerEvent): void => {
     if (this.stroke) { this.endStroke(); this.orbit.enabled = true; return; }
-    const p = this.press, s = get();
-    this.press = null;
+    const p = this.press, s = get(), t = this.through;
+    this.press = null; this.through = null;
+    if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 4) {
+      setTimeout(() => { const h = this.pickAt(t.x, t.y)?.object.userData; if (h?.object && !this.dragging) this.select(h.object as string, h.part as string); }); // after the handles have let go
+      return;
+    }
     if (this.shaping) { this.shaping = false; this.orbit.enabled = true; this.tool?.up(); return; }
     if (!p) return;
     this.orbit.enabled = true;
     if (this.tool) { if (!p.moved) this.tool.tap(this.pick(e), e); return; }
     if (p.moved) {
-      if (p.drag && this.start) { const ids = this.start.items.map((i) => i.id); this.dragging = false; this.start = null; this.commit(ids); this.syncTools(get()); }
+      if (p.drag && this.start) { const st = this.start; this.dragging = false; this.start = null; this.finish(st); this.syncTools(get()); }
       return;
     }
     if (s.tool === 'flat') { this.hoverFlat(e); const m = this.flatHover; if (m) { layFlat(m.userData.object, m.userData.facet.normal); return; } }
-    if (s.tool === 'move' && s.mode === 'prepare' && p.id && !p.add && this.text.openAt(this.pick(e), true)) return; // tapping a text edits it
-    if (p.add && p.id) set({ selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
-    else if (p.id) { if (s.selected.length !== 1 || s.selected[0] !== p.id) set({ selected: [p.id] }); }
-    else if (s.selected.length && s.tool !== 'paint') set({ selected: [] });
+    if (s.tool === 'move' && s.mode === 'prepare' && p.id && !p.add && this.text.openAt(this.pick(e), true)) { if (s.objects.find((o) => o.id === p.id)?.parts.find((q) => q.id === p.part)?.text) set({ part: p.part }); return; } // tapping a text edits it
+    if (p.add && p.id) set({ part: null, selected: s.selected.includes(p.id) ? s.selected.filter((q) => q !== p.id) : [...s.selected, p.id] });
+    else if (p.id) this.select(p.id, p.part);
+    else if (s.selected.length && s.tool !== 'paint') set({ selected: [], part: null });
   };
 
+  /** A click picks the piece that was hit; an object of one piece is picked as a whole. */
+  private select(id: string, piece: string | null): void {
+    const s = get(), part = (s.objects.find((o) => o.id === id)?.parts.length ?? 1) > 1 ? piece : null;
+    if (s.selected.length !== 1 || s.selected[0] !== id || s.part !== part) set({ selected: [id], part });
+  }
   private hoverFlat(e: PointerEvent): void {
     this.aim(e.clientX, e.clientY);
     const h = this.ray.intersectObjects(this.flats.children, false)[0], m = (h?.object as THREE.Mesh) ?? null;

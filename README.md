@@ -8,7 +8,7 @@ Questions, bugs or ideas: **support@apexslice.com**
 
 ## Run it
 
-The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: the `index.html` there is the finished build, and it also works when saved and opened with a double-click, without internet. The source code is in `app/`.
+The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: a small `index.html` and the finished program in `assets/`. They are separate so that chat apps can read the link preview. `npm run build` also makes a single-file version, `app/dist/index.html`, that works offline with a double-click. The source code is in `app/`.
 
 To change the code (Node 20.19 or newer):
 

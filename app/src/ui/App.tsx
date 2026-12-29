@@ -7,11 +7,12 @@ import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
 import { removeText } from '../app/text';
 import { InlineTextEditor } from '../components/InlineTextEditor';
-import { boxOfObject, geos, get, redo, set, setCursor, setLayers, undo, useApp } from '../app/store';
+import { boxOfObject, geos, get, pickedPart, redo, set, setCursor, setLayers, shownParts, undo, useApp } from '../app/store';
+import { boxOfPart } from '../app/parts';
 import { SAMPLES } from '../samples';
 import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
-import { PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
+import { PickedBar, PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
 import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
 import { Logo } from './Logo';
 import { Sidebar } from './Sidebar';
@@ -170,6 +171,7 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
 /** Helpers for automated tests, only reachable with #debug in the address. */
 const testing = (v: Stage | null) => ({
   volume: (geo: string) => geos.get(geo)!.volume,
+  pbox: (o: string, q: string) => { const x = get().objects.find((k) => k.id === o)!, b = boxOfPart(x, x.parts.find((k) => k.id === q)!); return [...b.min.toArray(), ...b.max.toArray()]; },
   meshes: () => [...geos.values()].map((g) => [g.tris, !!g.geometry.boundsTree, !!g.geometry.getAttribute('normal')]),
   box: (i: number) => { const b = boxOfObject(get().objects[i]); return b.getSize(new THREE.Vector3()).toArray(); },
   screen: (x: number, y: number, z: number) => { const p = new THREE.Vector3(x, y, z).project(v!.cam), r = v!.canvas.getBoundingClientRect(); return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height]; },
@@ -203,8 +205,12 @@ function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObje
 function PhoneTools() {
   const typing = useApp((s) => !!s.text); // the text bar needs the space, and so does the keyboard
   const [panel, setPanel] = useState<'tool' | 'plate' | null>(null);
+  // A file with several pieces shows them right away.
+  const pieces = useApp((s) => s.objects.reduce((a, o) => a + (o.parts.length > 1 ? 1 : 0), 0)), before = useRef(0);
+  useEffect(() => { if (pieces > before.current) setPanel('plate'); before.current = pieces; }, [pieces]);
   return (
     <div data-dock className={cx('flex flex-col gap-2', typing && 'hidden')}>
+      <PickedBar open={panel !== null} onOpen={() => setPanel('plate')} />
       {panel === 'plate' && <PlatePanel phone />}
       {panel === 'tool' && <ToolPanel phone />}
       <ToolRail row onTool={(_, again) => setPanel(again && panel === 'tool' ? null : 'tool')}
@@ -264,7 +270,7 @@ function BottomBar({ phone }: { phone: boolean }) {
 /** One line that says what Slice will do. */
 function Summary() {
   const p = useApp((s) => s.process), f = useApp((s) => s.filaments), objects = useApp((s) => s.objects), stops = useApp((s) => s.events.length);
-  const used = [...new Set(objects.flatMap((o) => o.parts.map((q) => Math.min(q.slot, f.length - 1))))].sort();
+  const used = [...new Set(objects.flatMap((o) => shownParts(o).map((q) => Math.min(q.slot, f.length - 1))))].sort();
   return (
     <button type="button" onClick={() => set({ sidebar: true, tab: 'process' })} className="min-w-0 text-left">
       <span className="block truncate font-medium">{p.adaptive ? `${p.layerMin} to ${p.layerMax}` : p.layerHeight} mm layers, {p.vase ? 'vase mode' : `${p.infillDensity} % ${p.infillPattern}`}</span>
@@ -339,7 +345,7 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
       const run = (f: () => void): void => { e.preventDefault(); f(); };
       if (mod) {
         if (k === 'z') run(e.shiftKey ? redo : undo); else if (k === 'y') run(redo);
-        else if (k === 'd') run(() => cloneSelected()); else if (k === 'a') run(() => set({ selected: s.objects.map((o) => o.id) }));
+        else if (k === 'd') run(() => cloneSelected()); else if (k === 'a') run(() => set({ selected: s.objects.map((o) => o.id), part: null }));
         else if (k === 's' && s.result) run(() => void exportGcode()); else if (k === 'r') return;
         return;
       }
@@ -359,7 +365,7 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
         return;
       }
       if (k === 'delete' || k === 'backspace') return run(s.text ? () => void removeText() : removeSelected);
-      if (k === 'escape') return run(s.text ? undo : () => set({ selected: [], tool: 'move' }));
+      if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move' }));
       if (k === 'a') return run(autoArrange);
       if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
       const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text' } as const)[k as 'm'];

@@ -18,6 +18,8 @@ export interface ScenePart {
   paint?: Uint8Array;
   /** edge cuts the brush made to refine the mesh, replayed by paint.ts */
   cuts?: Uint32Array;
+  /** left out of the print and the view */
+  hidden?: boolean;
   /** id of the text this part was made from */
   text?: string;
   /** the part before text was cut into it; `with` = the paint it had right after, to notice later changes */
@@ -90,6 +92,8 @@ export interface Snap { objects: SceneObject[]; selected: string[] }
 export interface State {
   objects: SceneObject[];
   selected: string[];
+  /** one piece of the selected object; read it with pickedPart(), which knows when it no longer applies */
+  part: string | null;
   past: Snap[]; future: Snap[];
 
   printer: Printer; filaments: Filament[]; process: Process;
@@ -161,7 +165,7 @@ export const persistable = (s: State): Saved => ({ printer: s.printer, filaments
 function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.getItem(KEY) ?? 'null')); } catch { return {}; } }
 
 export const useApp = create<State>()(() => ({
-  objects: [], selected: [], past: [], future: [],
+  objects: [], selected: [], part: null, past: [], future: [],
   ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
   mode: 'prepare', tool: 'move', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
   snap: true, autoDrop: true, uniform: true, showOverhangs: false, clearance: 6,
@@ -203,10 +207,18 @@ export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5200): vo
 
 export const matrixOf = (o: Pick<SceneObject, 'pos' | 'quat' | 'scale'>): THREE.Matrix4 =>
   new THREE.Matrix4().compose(new THREE.Vector3(...o.pos), new THREE.Quaternion(...o.quat), new THREE.Vector3(...o.scale));
+/** The single piece that is picked. Null while a whole object, several, or an object of one piece is selected. */
+export function pickedPart(s: Pick<State, 'objects' | 'selected' | 'part'>): { o: SceneObject; p: ScenePart } | null {
+  if (!s.part || s.selected.length !== 1) return null;
+  const o = s.objects.find((q) => q.id === s.selected[0]), p = o && o.parts.length > 1 ? o.parts.find((q) => q.id === s.part) : undefined;
+  return o && p ? { o, p } : null;
+}
+/** Pieces that will be printed; all of them if every one is hidden, so that the object still has a size. */
+export const shownParts = (o: SceneObject): ScenePart[] => { const l = o.parts.filter((p) => !p.hidden); return l.length ? l : o.parts; };
 const boxCache = new WeakMap<SceneObject, THREE.Box3>();
 export function boxOfObject(o: SceneObject): THREE.Box3 {
   let b = boxCache.get(o);
-  if (!b) boxCache.set(o, (b = bounds(o.parts.map((p) => p.geo), matrixOf(o))));
+  if (!b) boxCache.set(o, (b = bounds(shownParts(o).map((p) => p.geo), matrixOf(o))));
   return b;
 }
 /** Rest the object on the plate. */

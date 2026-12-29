@@ -1,13 +1,14 @@
 /** Overlays of the Prepare view: tool rail, tool settings, plate contents. */
-import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
 import { group, join, subtract } from '../app/combine';
 import { orientSelected } from '../app/orient';
 import { geos } from '../app/geometry';
-import { boxOfObject, dropped, get, isOutside, redo, SceneObject, set, Tool, transformSelected, undo, useApp } from '../app/store';
-import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Swatch, Toggle } from './bits';
+import { boxOfPart, movePart, pick, recolor, removePart, rename, scalePart, slotsOf, toggleHidden, trisOf, turnPart } from '../app/parts';
+import { boxOfObject, dropped, get, isOutside, patchFilament, pickedPart, redo, SceneObject, ScenePart, set, shownParts, Tool, transformSelected, undo, useApp } from '../app/store';
+import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Select, Swatch, Toggle } from './bits';
 import { TextPanel } from '../components/InlineTextEditor';
 import { DetailPanel, EdgePanel, FacePanel, PlanePanel } from './Model';
 
@@ -142,13 +143,14 @@ export const Line = ({ children, label, id }: { children: React.ReactNode; label
 export function ToolPanel({ phone }: { phone?: boolean }) {
   const s = useApp();
   const sel = s.objects.filter((o) => s.selected.includes(o.id));
-  const o = sel[0];
+  const o = sel[0], one = pickedPart(s);
   if (!s.objects.length) return null;
   const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint filaments', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text' }[s.tool];
   return (
     <div className={cx('card scroll pointer-events-auto p-3', phone ? 'max-h-[46dvh] w-full' : 'min-h-0 w-[248px]')}>
-      <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
+      <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
       {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
+        : one && s.tool === 'move' ? <PartMove {...one} /> : one && s.tool === 'rotate' ? <PartTurn {...one} /> : one && s.tool === 'scale' ? <PartScale {...one} />
         : s.tool === 'move' ? <MovePanel o={o} many={sel.length > 1} />
           : s.tool === 'rotate' ? <RotatePanel o={o} />
             : s.tool === 'scale' ? <ScalePanel o={o} />
@@ -174,6 +176,47 @@ function MovePanel({ o, many }: { o: SceneObject; many: boolean }) {
       </div>
       <Line label="Snap to 1 mm" id="snap"><Toggle id="snap" value={snap} onChange={(v) => set({ snap: v })} /></Line>
       <Line label="Drop to bed" id="drop"><Toggle id="drop" value={drop} onChange={(v) => { set({ autoDrop: v }); if (v) transformSelected(dropped); }} /></Line>
+    </div>
+  );
+}
+
+/** Move, turn and resize for one piece. The rest of the object stays where it is. */
+type One = { o: SceneObject; p: ScenePart };
+const Only = () => <p className="text-[13px] leading-snug text-faint">Only this piece changes. Click the object’s name to select all of it.</p>;
+function PartMove({ o, p }: One) {
+  const b = boxOfPart(o, p), c = b.getCenter(new THREE.Vector3()), at = [c.x, c.y, b.min.z], snap = useApp((s) => s.snap);
+  return (
+    <div className="space-y-2">
+      <Triple label="Position" v={at} on={(k, v) => movePart(o, p, new THREE.Vector3(...[0, 1, 2].map((i) => (i === k ? v - at[k] : 0))))} />
+      <Line label="Snap to 1 mm" id="snapp"><Toggle id="snapp" value={snap} onChange={(v) => set({ snap: v })} /></Line>
+      <Only />
+    </div>
+  );
+}
+function PartTurn({ o, p }: One) {
+  const [by, setBy] = useState(15);
+  return (
+    <div className="space-y-2">
+      <Line label="Turn by" id="turnby"><NumberField id="turnby" className="w-20" value={by} min={0.1} max={360} step={5} digits={1} unit="°" onChange={setBy} /></Line>
+      {(['X', 'Y', 'Z'] as const).map((a, i) => (
+        <div key={a} className="flex items-center gap-1.5"><span className={cx('w-4', ['text-red', 'text-green', 'text-[#6db8ff]'][i])}>{a}</span>
+          <Button className="flex-1" title={`Turn back around ${a}`} onClick={() => turnPart(o, p, i as 0 | 1 | 2, -by)}>−{by}°</Button><Button className="flex-1" title={`Turn around ${a}`} onClick={() => turnPart(o, p, i as 0 | 1 | 2, by)}>+{by}°</Button></div>
+      ))}
+      <Only />
+    </div>
+  );
+}
+function PartScale({ o, p }: One) {
+  const uniform = useApp((s) => s.uniform), g = geos.get(p.geo)!.geometry.boundingBox!, now = g.getSize(new THREE.Vector3()).toArray().map((v, i) => v * Math.abs(o.scale[i]));
+  const by = (k: number, f: number): void => { if (f > 0 && Number.isFinite(f) && Math.abs(f - 1) > 1e-6) scalePart(o, p, [0, 1, 2].map((i) => (uniform || i === k ? f : 1)) as [number, number, number]); };
+  return (
+    <div className="space-y-2">
+      <Triple label="Size in mm" v={now} on={(k, v) => now[k] > 0 && by(k, v / now[k])} min={0.01} digits={2} />
+      <button type="button" aria-pressed={uniform} onClick={() => set({ uniform: !uniform })} className="flex h-8 w-full items-center gap-2 text-dim hover:text-ink pointer-coarse:h-11">
+        {uniform ? <Link2 size={15} className="text-cyan" /> : <Unlink2 size={15} />}{uniform ? 'Axes scale together' : 'Axes scale separately'}
+      </button>
+      <div className="grid grid-cols-4 gap-1.5">{[50, 90, 110, 200].map((v) => <Button key={v} className="!px-0" onClick={() => scalePart(o, p, [v / 100, v / 100, v / 100])}>{v} %</Button>)}</div>
+      <Only />
     </div>
   );
 }
@@ -259,63 +302,125 @@ export function PlatePanel({ phone }: { phone?: boolean }) {
   const objects = useApp((s) => s.objects), sel = useApp((s) => s.selected), pr = useApp((s) => s.printer);
   const [open, setOpen] = useState(true);
   if (!objects.length) return null;
-  const one = sel.length === 1 ? objects.find((o) => o.id === sel[0]) : null;
+  const one = sel.length === 1 ? objects.find((o) => o.id === sel[0]) : null, part = useApp((s) => s.part), piece = pickedPart({ objects, selected: sel, part });
   return (
-    <div className={cx('card pointer-events-auto flex max-h-[min(44vh,420px)] flex-col', phone ? 'w-full' : 'min-h-9 w-[248px] shrink-[60] overflow-hidden')}>
+    <div className={cx('card pointer-events-auto flex flex-col', phone ? 'max-h-[min(52vh,460px)] w-full' : 'max-h-[min(66vh,600px)] min-h-9 w-[248px] shrink-[60] overflow-hidden')}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-9 shrink-0 items-center gap-1.5 px-3 font-semibold pointer-coarse:h-11">
         {open ? <ChevronDown size={15} className="text-faint" /> : <ChevronRight size={15} className="text-faint" />}{objects.length} {objects.length > 1 ? 'objects' : 'object'} on plate
       </button>
       {open && <PlateActions phone={phone} />}
-      {open && <div className="scroll min-h-[42px] shrink-[999] border-t border-line py-1">{objects.map((o) => <ObjectRow key={o.id} o={o} on={sel.includes(o.id)} bad={isOutside(o, pr)} several={objects.length > 1} />)}</div>}
-      {open && one && <Facts o={one} />}
+      {open && <div className={cx('scroll shrink-[999] border-t border-line py-1', objects.some((o) => o.parts.length > 1) ? 'min-h-[100px]' : 'min-h-[42px]')}>{objects.map((o) => <ObjectRow key={o.id} o={o} on={sel.includes(o.id)} bad={isOutside(o, pr)} several={objects.length > 1} />)}</div>}
+      {open && one && <Details o={one} p={piece?.p ?? null} />}
     </div>
   );
 }
 function ObjectRow({ o, on, bad, several }: { o: SceneObject; on: boolean; bad: boolean; several: boolean }) {
-  const [open, setOpen] = useState(false);
-  const many = o.parts.length > 1;
-  const add = (): void => set((s) => ({ selected: on ? s.selected.filter((x) => x !== o.id) : [...s.selected, o.id] }));
+  const [open, setOpen] = useState(o.parts.length <= 200);
+  const many = o.parts.length > 1, part = useApp((s) => pickedPart(s)?.p.id ?? null), whole = on && !(part && o.parts.some((p) => p.id === part));
+  const add = (): void => set((s) => ({ part: null, selected: on ? s.selected.filter((x) => x !== o.id) : [...s.selected, o.id] }));
   return (
     <div>
-      <div className={cx('flex items-center gap-1 pl-1.5 pr-1.5', on && 'bg-raise')}>
+      <div className={cx('flex items-center gap-1 pl-1.5 pr-1.5', whole && 'bg-cyan/15')}>
         {several
           ? <button type="button" role="checkbox" aria-checked={on} aria-label={`Select ${o.name} as well`} onClick={add} className="grid size-6 shrink-0 place-items-center pointer-coarse:size-10"><span className={cx('grid size-3.5 place-items-center rounded-[3px] border', on ? 'border-cyan bg-cyan text-coal' : 'border-line2')}>{on && <Check size={11} strokeWidth={3.5} />}</span></button>
           : <Box size={14} className="mx-[5px] shrink-0 text-faint" />}
-        <button type="button" aria-pressed={on} onClick={(e) => { if (e.shiftKey || e.ctrlKey || e.metaKey) add(); else set({ selected: [o.id] }); }} className="h-8 min-w-0 flex-1 truncate text-left pointer-coarse:h-11">{o.name}</button>
+        <button type="button" aria-pressed={whole} title={many ? 'Select the whole object' : undefined} onClick={(e) => { if (e.shiftKey || e.ctrlKey || e.metaKey) add(); else pick(o.id); }} className="h-8 min-w-0 flex-1 truncate text-left pointer-coarse:h-11">{o.name}</button>
         {bad && <TriangleAlert size={14} className="shrink-0 text-red" aria-label="Outside the print volume" />}
-        {many && <button type="button" aria-label={open ? 'Hide parts' : 'Show parts'} aria-expanded={open} onClick={() => setOpen(!open)} className="grid size-6 shrink-0 place-items-center text-faint hover:text-ink pointer-coarse:size-9">{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
-        <SlotPick slot={many ? null : o.parts[0].slot} slots={many ? o.parts.map((p) => p.slot) : undefined} onPick={(s) => setPartSlot(o.id, null, s)} />
+        {many && <button type="button" aria-label={open ? 'Hide the list of pieces' : 'List the pieces'} aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-6 shrink-0 items-center gap-0.5 px-1 text-[13px] text-faint hover:text-ink pointer-coarse:h-9">{o.parts.length}{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
+        {!many && <SlotPick p={o.parts[0]} onPick={(s) => setPartSlot(o.id, null, s)} />}
       </div>
-      {many && open && o.parts.map((p) => (
-        <div key={p.id} className="flex items-center gap-1 pl-9 pr-1.5"><span className="h-7 min-w-0 flex-1 truncate leading-7 text-dim pointer-coarse:h-10 pointer-coarse:leading-10">{p.name}</span><SlotPick slot={p.slot} onPick={(s) => setPartSlot(o.id, p.id, s)} /></div>
-      ))}
+      {many && open && o.parts.map((p) => <PartRow key={p.id} o={o} p={p} on={part === p.id} />)}
     </div>
   );
 }
-function SlotPick({ slot, slots, onPick }: { slot: number | null; slots?: number[]; onPick: (s: number) => void }) {
-  const fil = useApp((s) => s.filaments);
-  const u = slots ? [...new Set(slots)] : [slot ?? 0];
-  const cap = (s: number): number => Math.min(s, fil.length - 1);
+function PartRow({ o, p, on }: { o: SceneObject; p: ScenePart; on: boolean }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (on) row.current?.scrollIntoView({ block: 'nearest' }); }, [on]);
   return (
-    <span className="relative flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-1 hover:border-line2">
-      {u.slice(0, 3).map((s) => <Swatch key={s} color={fil[cap(s)]?.color ?? '#ccc'} />)}<span className="text-[13px] text-dim">{u.length === 1 ? `T${cap(u[0])}` : ''}</span>
-      <select aria-label="Filament" value={u.length === 1 ? cap(u[0]) : ''} onChange={(e) => onPick(Number(e.target.value))} className="absolute inset-0 cursor-pointer opacity-0">
-        {u.length > 1 && <option value="">Mixed</option>}
+    <div ref={row} className={cx('flex items-center gap-1 pl-6 pr-1.5', on && 'bg-cyan/15')}>
+      <button type="button" aria-pressed={on} onClick={() => pick(o.id, p.id)} className={cx('h-7 min-w-0 flex-1 truncate text-left pointer-coarse:h-11', p.hidden ? 'text-faint line-through' : on ? 'text-ink' : 'text-dim hover:text-ink')}>{p.name}</button>
+      <button type="button" aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={p.hidden ? 'Show and print it' : 'Hide it and leave it out of the print'} onClick={() => toggleHidden(o, p)} className={cx('grid size-6 shrink-0 place-items-center hover:text-ink pointer-coarse:size-10', p.hidden ? 'text-ink' : 'text-faint')}>{p.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+      <SlotPick p={p} onPick={(s) => setPartSlot(o.id, p.id, s)} />
+    </div>
+  );
+}
+/** Filament of a piece: its color, or its colors if it is painted. */
+function SlotPick({ p, only, onPick }: { p: ScenePart; /** stand for this one filament of a painted piece */ only?: number; onPick: (s: number) => void }) {
+  const fil = useApp((s) => s.filaments), cap = (s: number): number => Math.min(s, fil.length - 1);
+  const u = useMemo(() => (only !== undefined ? [only] : slotsOf(p)), [p.paint, p.slot, only]);
+  return (
+    <span className="relative flex shrink-0 items-center gap-1 rounded border border-line px-1.5 py-1 hover:border-line2 has-[:focus-visible]:border-cyan">
+      {u.slice(0, 4).map((s) => <Swatch key={s} color={fil[cap(s)]?.color ?? '#ccc'} />)}{u.length === 1 && <span className="text-[13px] text-dim">T{cap(u[0])}</span>}
+      <select aria-label={`Filament of ${p.name}`} value={cap(only ?? p.slot)} onChange={(e) => onPick(Number(e.target.value))} className="absolute inset-0 cursor-pointer opacity-0">
         {fil.map((f, i) => <option key={i} value={i}>T{i} {f.name}</option>)}
       </select>
     </span>
   );
 }
-function Facts({ o }: { o: SceneObject }) {
-  const s = boxOfObject(o).getSize(new THREE.Vector3()), tris = o.parts.reduce((a, p) => a + geos.get(p.geo)!.tris, 0);
-  const vol = o.parts.reduce((a, p) => a + geos.get(p.geo)!.volume, 0) * Math.abs(o.scale[0] * o.scale[1] * o.scale[2]);
+/** Everything about what is picked: one piece, or an object as a whole. */
+function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
+  const piece = p ?? (o.parts.length === 1 ? o.parts[0] : null), all = piece ? [piece] : shownParts(o);
+  const fil = useApp((s) => s.filaments), s = (p ? boxOfPart(o, p) : boxOfObject(o)).getSize(new THREE.Vector3());
+  const vol = all.reduce((a, q) => a + geos.get(q.geo)!.volume, 0) * Math.abs(o.scale[0] * o.scale[1] * o.scale[2]);
+  const used = useMemo(() => (piece ? slotsOf(piece) : []), [piece?.paint, piece?.slot]);
   return (
-    <div className="scroll min-h-0 border-t border-line px-3 py-2 text-[13px]">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+    <div className="scroll min-h-0 border-t border-line px-3 py-2.5">
+      <div className="mb-2 flex items-center gap-1">
+        <NameField key={(p ?? o).id} name={(p ?? o).name} label={p ? 'Name of this piece' : 'Name of this object'} onName={(n) => rename(o, p, n)} />
+        {p && <IconButton size="sm" icon={p.hidden ? <EyeOff size={15} /> : <Eye size={15} />} label={p.hidden ? 'Show and print this piece' : 'Hide this piece and leave it out of the print'} onClick={() => toggleHidden(o, p)} />}
+        {p && <IconButton size="sm" icon={<Trash2 size={15} />} danger label="Delete this piece" onClick={() => void removePart(o, p)} />}
+      </div>
+      {piece && used.length === 1 && <Filaments piece={piece} onPick={(to) => setPartSlot(o.id, piece.id, to)} />}
+      {piece && used.length > 1 && (
+        <div className="mb-2 space-y-1">
+          <p className="text-[13px] text-faint">Painted with {used.length} colors</p>
+          {used.map((k) => { const f = fil[Math.min(k, fil.length - 1)]; return <div key={k} className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate">{f.material} <span className="text-faint">{f.color}</span></span><SlotPick p={piece} only={k} onPick={(to) => recolor(o, piece, k, to)} /></div>; })}
+        </div>
+      )}
+      {!piece && <p className="mb-2 text-[13px] leading-snug text-faint">{o.parts.length} pieces, selected together. Click one to edit only that piece.</p>}
+      {!piece && <Line label="Print all in" id="allslot"><Select id="allslot" className="w-[118px]" value={o.parts.every((q) => q.slot === o.parts[0].slot) ? String(o.parts[0].slot) : ''} options={[...(o.parts.every((q) => q.slot === o.parts[0].slot) ? [] : [['', 'Own filaments'] as const]), ...fil.map((f, i) => [String(i), `T${i} ${f.material}`] as const)]} onChange={(v) => { if (v) setPartSlot(o.id, null, Number(v)); }} /></Line>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
         <dt className="text-faint">Size</dt><dd className="text-right">{s.x.toFixed(1)} × {s.y.toFixed(1)} × {s.z.toFixed(1)} mm</dd>
         <dt className="text-faint">Volume</dt><dd className="text-right">{(vol / 1000).toFixed(2)} cm³</dd>
-        <dt className="text-faint">Triangles</dt><dd className="text-right">{tris.toLocaleString()}</dd>
+        <dt className="text-faint">Triangles</dt><dd className="text-right">{trisOf(all).toLocaleString()}</dd>
       </dl>
     </div>
+  );
+}
+function NameField({ name, label, onName }: { name: string; label: string; onName: (n: string) => void }) {
+  const [text, setText] = useState(name);
+  useEffect(() => setText(name), [name]);
+  return <span className="field flex min-w-0 flex-1 items-center"><input aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text.trim()) onName(text); else setText(name); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setText(name); requestAnimationFrame(() => (document.activeElement as HTMLElement | null)?.blur()); } }} className="w-full min-w-0 bg-transparent px-2 font-medium" /></span>;
+}
+/** Which filament prints the piece, and what color that filament is. */
+function Filaments({ piece, onPick }: { piece: ScenePart; onPick: (slot: number) => void }) {
+  const fil = useApp((s) => s.filaments), objects = useApp((s) => s.objects), at = Math.min(piece.slot, fil.length - 1), f = fil[at];
+  const others = objects.flatMap((o) => o.parts).filter((q) => q.id !== piece.id && slotsOf(q).some((k) => Math.min(k, fil.length - 1) === at)).length;
+  return (
+    <div className="mb-2.5">
+      <div role="radiogroup" aria-label="Filament" className="grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(4, Math.max(2, fil.length))}, minmax(0, 1fr))` }}>
+        {fil.map((q, i) => <button key={i} type="button" role="radio" aria-checked={i === at} title={`${q.name}, ${q.color}`} onClick={() => { if (i !== at) onPick(i); }} className={cx('flex h-8 items-center justify-center gap-1 rounded-md border text-[13px] pointer-coarse:h-11', i === at ? 'border-cyan bg-raise' : 'border-line text-dim hover:border-line2')}><Swatch color={q.color} />T{i}</button>)}
+      </div>
+      <label className="relative mt-1.5 flex cursor-pointer items-center gap-2 rounded py-0.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-cyan pointer-coarse:py-2">
+        <Swatch color={f.color} size={18} /><span className="min-w-0 flex-1 truncate">{f.material} <span className="text-faint">{f.color}</span></span><span className="text-[13px] text-cyan">Change color</span>
+        <input type="color" aria-label={`Color of filament T${at}`} value={f.color} onChange={(e) => patchFilament(at, { color: e.target.value })} className="absolute inset-0 size-full cursor-pointer opacity-0" />
+      </label>
+      {others > 0 && <p className="text-[13px] leading-snug text-faint">T{at} also colors {others} other {others > 1 ? 'pieces' : 'piece'}. Pick another T to change only this one.</p>}
+    </div>
+  );
+}
+/** Phones: what is picked, in one line above the tools. */
+export function PickedBar({ open, onOpen }: { open: boolean; onOpen: () => void }) {
+  const objects = useApp((s) => s.objects), sel = useApp((s) => s.selected), part = useApp((s) => s.part), fil = useApp((s) => s.filaments);
+  const one = pickedPart({ objects, selected: sel, part }), o = sel.length === 1 ? objects.find((q) => q.id === sel[0]) : undefined;
+  if (!o || open || (o.parts.length < 2)) return null;
+  const f = one && fil[Math.min(one.p.slot, fil.length - 1)];
+  return (
+    <button type="button" onClick={onOpen} className="card pointer-events-auto flex h-11 w-full items-center gap-2.5 px-3 text-left">
+      {f ? <Swatch color={f.color} size={18} /> : <Box size={17} className="text-faint" />}
+      <span className="min-w-0 flex-1 truncate font-medium">{one ? one.p.name : o.name}</span>
+      <span className="shrink-0 text-[13px] text-faint">{one ? `T${Math.min(one.p.slot, fil.length - 1)} ${f!.material}` : `${o.parts.length} pieces`}</span>
+      <ChevronRight size={16} className="shrink-0 -rotate-90 text-faint" />
+    </button>
   );
 }

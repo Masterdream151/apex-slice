@@ -28,9 +28,10 @@ export const hooks: { thumbnail?: (w: number, h: number) => string; /** bring th
 
 export function slice(): void {
   if (typing.finish) { void typing.finish().then(slice); return; }
-  const s = get();
+  const all = get(), s = { ...all, objects: all.objects.filter((o) => o.parts.some((p) => !p.hidden)) };
   if (s.job) return;
-  if (!s.objects.length) { toast('Add a model first, then slice.', 'warn'); return; }
+  if (!all.objects.length) { toast('Add a model first, then slice.', 'warn'); return; }
+  if (!s.objects.length) { toast('Every piece is hidden. Show at least one, then slice.', 'warn'); return; }
   const out = s.objects.filter((o) => isOutside(o, s.printer));
   if (out.length) { toast(`${out.map((o) => o.name).join(', ')} ${out.length > 1 ? 'reach' : 'reaches'} outside the print volume. Move, scale or arrange, then slice.`, 'bad', 7000); set({ selected: out.map((o) => o.id), mode: 'prepare' }); return; }
   const thumbs = s.process.thumbnails && hooks.thumbnail ? [[300, 300], [96, 96]].map(([w, h]) => ({ w, h, png: hooks.thumbnail!(w, h) })).filter((t) => t.png) : [];
@@ -47,7 +48,7 @@ export function slice(): void {
     job: {
       objects: s.objects.map((o) => ({
         id: o.id, name: o.name,
-        parts: o.parts.map((p) => ({ name: p.name, positions: soup(p), matrix: matrixOf(o).elements.slice(), slot: Math.min(p.slot, filaments.length - 1), paint: p.paint })),
+        parts: o.parts.filter((p) => !p.hidden).map((p) => ({ name: p.name, positions: soup(p), matrix: matrixOf(o).elements.slice(), slot: Math.min(p.slot, filaments.length - 1), paint: p.paint })),
       })),
       printer, filaments, process, thumbnails: thumbs, events: s.events.filter((e) => e.tool === null || e.tool < filaments.length),
       stamp: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
