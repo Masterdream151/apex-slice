@@ -5,6 +5,7 @@
  * assignment and face painting.
  */
 import { unzipSync, strFromU8 } from 'fflate';
+import { Entry, entriesOf, ModelScan, unpack } from './meshscan';
 import { ImportedObject, ImportedPart, Words } from './types';
 
 type M = number[]; // 4×3, row-vector convention: p' = p·M
@@ -16,7 +17,7 @@ const mul = (a: M, b: M): M => {
 };
 const matrix = (s: string | null): M => { const m = s?.trim().split(/\s+/).map(Number); return m?.length === 12 && m.every(Number.isFinite) ? m : ID; };
 
-interface Mesh3 { name: string; v: Float64Array; t: Uint32Array; paint?: Uint8Array; colors?: (string | null)[]; color?: string | null }
+interface Mesh3 { name: string; v: Float32Array; t: Uint32Array; paint?: Uint8Array; colors?: (string | null)[]; color?: string | null }
 interface Obj3 { name: string; mesh?: Mesh3; comps: { path: string; id: string; m: M }[]; color?: string | null }
 
 const kids = (e: Element, tag: string): Element[] => Array.from(e.children).filter((c) => c.localName === tag);
@@ -35,23 +36,28 @@ export function projectOf(buf: ArrayBuffer): string | null {
 }
 /** Filaments are numbered as the file has them; `colors` gives their colours where it says so. */
 export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedObject[] & { colors?: (string | undefined)[] } {
-  let zip: ReturnType<typeof unzipSync>;
-  try { zip = unzipSync(new Uint8Array(buf)); } catch { throw new Error('the 3MF is damaged or was not downloaded completely.'); }
-  const file = (p: string): string | null => { const k = Object.keys(zip).find((q) => q.toLowerCase() === p.replace(/^\//, '').toLowerCase()); return k ? strFromU8(zip[k]) : null; };
+  let zip: Entry[];
+  try { zip = entriesOf(new Uint8Array(buf)); } catch { throw new Error('the 3MF is damaged or was not downloaded completely.'); }
+  const entry = (p: string): Entry | undefined => { const n = p.replace(/^\//, '').toLowerCase(); return zip.find((q) => q.name.replace(/^\//, '').toLowerCase() === n); };
+  const file = (p: string): string | null => { const e = entry(p), d = new TextDecoder(); if (!e) return null; let s = ''; unpack(e, (b, last) => { s += d.decode(b, { stream: !last }); }); return s; };
   const xml = (s: string): Document => new DOMParser().parseFromString(s, 'application/xml');
   const rels = file('_rels/.rels');
   let root = '3D/3dmodel.model';
   if (rels) for (const r of Array.from(xml(rels).getElementsByTagName('Relationship'))) if ((r.getAttribute('Type') ?? '').endsWith('/3dmodel')) root = (r.getAttribute('Target') ?? root).replace(/^\//, '');
 
+  const states = new Map<string, number>();
+  const stateOf = (code: string): number => { if (code.length > 8) return paintState(code); let s = states.get(code); if (s === undefined) states.set(code, (s = paintState(code))); return s; };
   // ---- model files ------------------------------------------------------
   const files = new Map<string, { objs: Map<string, Obj3>; doc: Document; unit: number }>();
   const load = (path: string): { objs: Map<string, Obj3>; doc: Document; unit: number } => {
     const key = path.replace(/^\//, '');
     const hit = files.get(key);
     if (hit) return hit;
-    const src = file(key);
+    const src = entry(key), scan = new ModelScan();
     if (!src) throw new Error(`The 3MF is missing ${key}.`);
-    const doc = xml(src), model = doc.documentElement;
+    try { unpack(src, (b, last) => scan.push(b, last)); } catch { throw new Error('the 3MF is damaged or was not downloaded completely.'); }
+    let next = 0; // lists of triangles come in the order of the file
+    const doc = xml(scan.xml()), model = doc.documentElement;
     if (doc.getElementsByTagName('parsererror').length) throw new Error('The 3MF model file is damaged.');
     const rec = { objs: new Map<string, Obj3>(), doc, unit: UNIT[model.getAttribute('unit') ?? 'millimeter'] ?? 1 };
     files.set(key, rec);
@@ -65,18 +71,14 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
         const rec2: Obj3 = { name: o.getAttribute('name') ?? '', comps: [], color: own };
         const mesh = kids(o, 'mesh')[0];
         if (mesh) {
-          const vs = kids(kids(mesh, 'vertices')[0], 'vertex'), ts = kids(kids(mesh, 'triangles')[0], 'triangle');
-          const v = new Float64Array(vs.length * 3), t = new Uint32Array(ts.length * 3);
-          vs.forEach((e, i) => { v[i * 3] = +e.getAttribute('x')!; v[i * 3 + 1] = +e.getAttribute('y')!; v[i * 3 + 2] = +e.getAttribute('z')!; });
-          const paint = new Uint8Array(ts.length), colors: (string | null)[] = new Array(ts.length).fill(null);
+          const raw = kids(mesh, 'triangles')[0] ? scan.meshes[next++] : undefined;
+          if (!raw) { rec.objs.set(id, rec2); continue; }
+          const { v, t } = raw, n = t.length / 3, corners = v.length / 3;
+          for (const i of t) if (!(i < corners)) throw new Error('The 3MF is damaged: a triangle points to a corner that is not there.');
+          const paint = new Uint8Array(raw.codes ? n : 0), colors: (string | null)[] = raw.props ? new Array(n).fill(null) : [];
           let painted = false, coloured = false;
-          ts.forEach((e, i) => {
-            t[i * 3] = +e.getAttribute('v1')!; t[i * 3 + 1] = +e.getAttribute('v2')!; t[i * 3 + 2] = +e.getAttribute('v3')!;
-            const code = attr(e, 'paint_color') ?? attr(e, 'mmu_segmentation');
-            if (code) { const s = paintState(code); if (s > 0) { paint[i] = s; painted = true; } }
-            const tp = e.getAttribute('pid') ?? pid, p1 = e.getAttribute('p1');
-            if (tp && p1 !== null) { const c = palettes.get(tp)?.[+p1]; if (c) { colors[i] = c; coloured = true; } }
-          });
+          raw.codes?.forEach((code, i) => { const s = code ? stateOf(code) : 0; if (s > 0) { paint[i] = s; painted = true; } });
+          raw.props?.forEach(([tp, p1], i) => { const c = palettes.get(tp ?? pid ?? '')?.[p1]; if (c) { colors[i] = c; coloured = true; } });
           rec2.mesh = { name: rec2.name, v, t, paint: painted ? paint : undefined, colors: coloured ? colors : undefined, color: own };
         }
         for (const c of kids(o, 'components')) for (const q of kids(c, 'component')) rec2.comps.push({ path: attr(q, 'path') ?? key, id: q.getAttribute('objectid')!, m: matrix(q.getAttribute('transform')) });

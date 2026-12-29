@@ -105,6 +105,7 @@ export async function importFiles(files: Iterable<File>): Promise<void> {
   await typing.finish?.();
   const names: string[] = [], bad: string[] = [];
   let meshes = 0, count = 0;
+  const old = get(), first = { objects: old.objects, selected: old.selected }, past = old.past;
   for (const f of all.filter((q) => !fonts.includes(q))) {
     const name = f.name.replace(/\.[^.]+$/, '');
     try {
@@ -125,6 +126,7 @@ export async function importFiles(files: Iterable<File>): Promise<void> {
       for (const o of list) { names.push(o.name); for (const p of o.parts) { meshes++; count += p.positions.length / 9; } }
     } catch (e) { const m = e instanceof Error ? e.message : String(e); bad.push(`${f.name}: ${m.replace(/\.$/, '')}.`); }
   }
+  if (names.length > 1) { if (get().past.length > past.length) set({ past: [...past.slice(-60), first] }); hooks.fit?.(); } // one step to go back, and all of them in view
   if (names.length) toast(`Imported ${names.length > 1 ? `${names.length} objects` : names[0]}: ${meshes > names.length ? `${meshes} pieces, ` : ''}${Math.round(count).toLocaleString()} triangles.${meshes > names.length ? ' Click a piece to edit just that one.' : ''}`, 'good', meshes > names.length ? 7000 : 4500);
   if (bad.length) toast(`Could not import ${bad.slice(0, 4).join(' ')}${bad.length > 4 ? ` And ${bad.length - 4} more.` : ''}`, 'bad', 9000 + 1500 * bad.length);
 }

@@ -248,9 +248,9 @@ export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.p
 export const typing: { /** objects whose meshes are still needed */ hold?: () => SceneObject[]; settle?: () => void; cancel?: () => void; finish?: () => Promise<void> } = {};
 /** Show a step in between without an undo entry; `from` is what undo will return to. */
 export function showLive(objects: SceneObject[], from: SceneObject[]): void {
-  const s = get();
   set({ objects, stale: true });
-  queueMicrotask(() => prune(new Set(geosOf([...get().objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...from, ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)]))));
+  shown = from;
+  tidy();
 }
 /** Book what is on the plate now as one step after `from`. */
 export function book(from: Snap): void { lastSetting = ''; set((s) => ({ past: remembered([...s.past.slice(-60), from], s.objects), future: [], stale: true })); }
@@ -266,6 +266,21 @@ export function edit(objects: SceneObject[], selected = get().selected): void {
     ...(objects.length || !s.events.length ? {} : { events: [] }), // stops belong to what stood on the plate
   });
 }
+/** what undo returns to while a text is typed */
+let shown: SceneObject[] = [], tidying = false;
+/**
+ * Let go of meshes nobody needs. This waits until the scene has taken over the new list, and looks
+ * at the plate as it is by then: several objects may have come in since it was asked for.
+ */
+function tidy(): void {
+  if (tidying) return;
+  tidying = true;
+  queueMicrotask(() => {
+    tidying = false;
+    const s = get();
+    prune(new Set(geosOf([...s.objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...(typing.hold ? shown : []), ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)])));
+  });
+}
 /** Undo steps to keep: as many as fit in 8 million triangles (3 on phones) besides those on the plate. Meshes nobody needs any more are let go. */
 function remembered(past: Snap[], objects: SceneObject[]): Snap[] {
   const used = geosOf, live = new Set(used(objects)), asleep = new Set<string>();
@@ -275,8 +290,7 @@ function remembered(past: Snap[], objects: SceneObject[]): Snap[] {
     if (cost > room && from < past.length) break;
     room -= cost; more.forEach((id) => asleep.add(id)); from--;
   }
-  // The scene still draws the old meshes until it has taken over the new list.
-  queueMicrotask(() => prune(new Set([...live, ...geosOf(typing.hold?.() ?? [])]), asleep));
+  tidy();
   return past.slice(from);
 }
 export function editSelected(f: (o: SceneObject) => SceneObject): void {

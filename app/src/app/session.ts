@@ -41,6 +41,15 @@ export async function recall(): Promise<boolean> {
   set({ objects, selected: [], past: [], future: [], stale: false });
   return true;
 }
+/** Leave the plate empty for the next visit. */
+export async function forgetPlate(): Promise<void> {
+  clearTimeout(timer); running = true; // nothing is written after this
+  const d = await open();
+  if (!d) return;
+  const t = d.transaction(['mesh', 'plate'], 'readwrite');
+  t.objectStore('mesh').clear(); t.objectStore('plate').put([], 'now');
+  await done(t);
+}
 /** Start watching the plate. */
 export function remember(): void {
   useApp.subscribe((s, p) => { if (s.objects !== p.objects) later(); });

@@ -7,7 +7,7 @@ import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
 import { removeText } from '../app/text';
 import { InlineTextEditor } from '../components/InlineTextEditor';
-import { boxOfObject, geos, get, pickedPart, redo, set, setCursor, setLayers, shownParts, undo, useApp } from '../app/store';
+import { toast, boxOfObject, geos, get, pickedPart, redo, set, setCursor, setLayers, shownParts, undo, useApp } from '../app/store';
 import { boxOfPart } from '../app/parts';
 import { SAMPLES } from '../samples';
 import { Stage } from '../viewport/stage';
@@ -144,13 +144,18 @@ function switchMode(m: 'prepare' | 'preview'): void {
 
 function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phone: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const [fail, setFail] = useState(false);
+  const [fail, setFail] = useState(false), [again, setAgain] = useState(0);
   const mode = useApp((s) => s.mode), any = useApp((s) => s.objects.length > 0);
   useEffect(() => {
-    try { stage.current = new Stage(host.current!); } catch (e) { console.error(e); setFail(true); }
+    try { stage.current = new Stage(host.current!); if (again) stage.current.spare(); } catch (e) { console.error(e); setFail(true); }
+    let wait = 0;
+    if (stage.current) stage.current.onGone = () => {
+      toast('The 3D view ran out of graphics memory. Bringing it back…', 'warn', 5000);
+      clearTimeout(wait); wait = window.setTimeout(() => { if (stage.current?.gone) setAgain((n) => n + 1); }, 1500); // it did not come back by itself: start a new view
+    };
     if (import.meta.env.DEV || location.hash === '#debug') Object.assign(window, { apex: { stage: stage.current, get, set, ...testing(stage.current) } });
-    return () => { stage.current?.dispose(); stage.current = null; };
-  }, [stage]);
+    return () => { clearTimeout(wait); stage.current?.dispose(); stage.current = null; };
+  }, [stage, again]);
   useEffect(() => {
     if (!any) stage.current?.setPadding(0, 0, 0, 40);
     else if (phone) { // keep the part above whatever is stacked at the bottom
@@ -160,9 +165,9 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
       f();
       return () => o.disconnect();
     } else stage.current?.setPadding(mode === 'preview' ? 276 : 200, mode === 'preview' ? 100 : 20, 12, 84);
-  }, [mode, phone, any, stage]);
+  }, [mode, phone, any, stage, again]);
   const n = useApp((s) => s.objects.length), had = useRef(0);
-  useEffect(() => { if (n && !had.current) stage.current?.home(true); had.current = n; }, [n, stage]);
+  useEffect(() => { if (n && !had.current) stage.current?.home(true, true); had.current = n; }, [n, stage]);
   return (
     <div ref={host} className="absolute inset-0">
       {fail && <p className="absolute inset-0 grid place-items-center p-8 text-center text-dim">This browser cannot start WebGL 2, which the 3D view needs. Turn on hardware acceleration or try another browser.</p>}

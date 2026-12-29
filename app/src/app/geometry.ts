@@ -49,16 +49,12 @@ export function prune(live: Set<string>, asleep: Set<string>): void {
   }
 }
 
-/** Shift all parts of an imported object so its bounding box is centred on the origin. */
+/** Shift all parts of a freshly read object so its bounding box is centred on the origin. The arrays are changed in place: a copy of a large mesh is more than a phone can spare. */
 export function centre(o: ImportedObject): { size: THREE.Vector3; mid: THREE.Vector3 } {
-  const b = new THREE.Box3(), v = new THREE.Vector3();
-  for (const p of o.parts) for (let i = 0; i < p.positions.length; i += 3) b.expandByPoint(v.set(p.positions[i], p.positions[i + 1], p.positions[i + 2]));
-  const mid = b.getCenter(new THREE.Vector3());
-  o.parts = o.parts.map((p) => {
-    const q = new Float32Array(p.positions.length);
-    for (let i = 0; i < q.length; i += 3) { q[i] = p.positions[i] - mid.x; q[i + 1] = p.positions[i + 1] - mid.y; q[i + 2] = p.positions[i + 2] - mid.z; }
-    return { ...p, positions: q };
-  });
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const { positions: p } of o.parts) for (let i = 0; i < p.length; i += 3) { const x = p[i], y = p[i + 1], z = p[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+  const b = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)), mid = b.getCenter(new THREE.Vector3());
+  for (const p of new Set(o.parts.map((q) => q.positions))) for (let i = 0; i < p.length; i += 3) { p[i] -= mid.x; p[i + 1] -= mid.y; p[i + 2] -= mid.z; }
   return { size: b.getSize(new THREE.Vector3()), mid };
 }
 

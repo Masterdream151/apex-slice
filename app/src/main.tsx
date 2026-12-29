@@ -8,6 +8,7 @@ import { dropped, get, persistable, restore, set } from './app/store';
 import './index.css';
 import { SampleId } from './samples';
 import { App } from './ui/App';
+import { Rescue } from './ui/Rescue';
 
 /*
  * Session hand-over. When the hosted page is updated while someone has it open, the host
@@ -21,7 +22,7 @@ const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
 async function start(d: Snapshot): Promise<void> {
   if (d?.saved) set(restore(d.saved));
-  createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+  createRoot(document.getElementById('root')!).render(<StrictMode><Rescue><App /></Rescue></StrictMode>);
   void downloads(); // resolve early, so saving later happens within the click
   void recallFonts().catch(() => undefined);
   const back = await Promise.race([recall().catch(() => false), new Promise<false>((r) => setTimeout(() => r(false), 4000))]);

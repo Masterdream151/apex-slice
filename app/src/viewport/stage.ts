@@ -24,6 +24,7 @@ import { PlaneTool } from './planetool';
 import { TextTool } from './texttool';
 import { rgb, Toolpaths } from './toolpaths';
 
+const phoneLike = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 /** Default viewing direction: front left, looking down a little. */
 const HOME = new THREE.Vector3(-0.42, -1, 0.62);
 
@@ -58,6 +59,11 @@ export class Stage implements View {
   private stop: () => void;
   private fly: { from: THREE.Vector3; to: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; s: number } | null = null;
   private lastTick = 0;
+  /** the graphics were taken away and are not back yet */
+  gone = false;
+  onGone: (() => void) | null = null;
+  /** No shadows, no extra sharpness: about half the graphics memory. */
+  spare(): void { this.renderer.setPixelRatio(1); this.renderer.shadowMap.enabled = false; this.key.castShadow = false; this.resize(); }
   onCamera: ((q: THREE.Quaternion) => void) | null = null;
   /** share of the canvas hidden behind panels, px */
   private pad = { l: 0, r: 0, t: 0, b: 0 };
@@ -76,6 +82,9 @@ export class Stage implements View {
     // Phones send a made-up mouse press and click after every tap; those must not hit the bar that just opened.
     this.canvas.addEventListener('touchend', (e) => { if (get().text && e.cancelable) e.preventDefault(); }, { passive: false });
     this.canvas.addEventListener('mousedown', (e) => { if (get().text) e.preventDefault(); }); // or the tap that opens a text would take the focus, and a phone's keyboard, away again
+    // A phone short of memory takes the graphics away. Ask for them back, and get by with less from then on.
+    this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gone = true; this.onGone?.(); });
+    this.canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.spare(); this.invalidate(); });
     this.scene.background = new THREE.Color(0x141416);
     this.cam.up.set(0, 0, 1);
 
@@ -202,7 +211,7 @@ export class Stage implements View {
     this.turnAbout();
     const s = get();
     if (s.playing && s.result) this.play(s, dt);
-    if (this.dirty) this.draw();
+    if (this.dirty && !this.gone) this.draw();
   }
   /** the point the view turns about: what was grabbed, or the middle of the print */
   private pin: THREE.Vector3 | null = null;
@@ -285,6 +294,9 @@ export class Stage implements View {
       }
     }
     this.models.visible = s.mode === 'prepare' || s.ghost;
+    // Shadows draw everything twice. On a phone, heavy models go without.
+    const heavy = phoneLike && s.objects.reduce((a, o) => a + o.parts.reduce((b, q) => b + (geos.get(q.geo)?.tris ?? 0), 0), 0) > 5e5;
+    if (this.key.castShadow === heavy && this.renderer.shadowMap.enabled) this.key.castShadow = !heavy;
     if (!this.stroke) pruneSkins(s.objects.flatMap((o) => o.parts));
     this.syncBrackets(s);
   }
@@ -746,7 +758,7 @@ export class Stage implements View {
   /* ---------------------------------------------------------------- */
 
   /** Frame the parts on the plate, or the whole plate when it is empty. */
-  home(jump = false): void { this.look(HOME, jump); }
+  home(jump = false, all = false): void { this.look(HOME, jump, all); }
   view(name: 'top' | 'front' | 'left' | 'right' | 'back' | 'bottom' | 'iso'): void {
     const d = { top: [0, -0.0008, 1], bottom: [0, -0.0008, -1], front: [0, -1, 0.0008], back: [0, 1, 0.0008], left: [-1, 0, 0.0008], right: [1, 0, 0.0008], iso: [-0.42, -1, 0.62] }[name];
     this.look(new THREE.Vector3(...(d as [number, number, number])), false);
