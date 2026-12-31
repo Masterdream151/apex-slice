@@ -14,10 +14,11 @@ export function scaleText(c: TextConfig, s: V3): TextConfig {
   if (s[0] === 1 && s[1] === 1 && s[2] === 1) return c;
   const m = c.localMatrix, mul = (a: V3): V3 => [a[0] * s[0], a[1] * s[1], a[2] * s[2]], raw: V3 = [axis(m, 2)[0] / s[0], axis(m, 2)[1] / s[1], axis(m, 2)[2] / s[2]], n = unit(raw), Y = mul(axis(m, 1)), h = Math.hypot(...Y), d = Y[0] * n[0] + Y[1] * n[1] + Y[2] * n[2];
   const y = unit([Y[0] - d * n[0], Y[1] - d * n[1], Y[2] - d * n[2]]), x = cross(y, n), k = 1 / Math.hypot(...raw);
-  return { ...c, size: c.size * h, depth: c.depth * k, bevel: c.bevel * k, curveRadius: c.curveRadius * h, box: c.box.map((v) => v * h) as TextConfig['box'], localMatrix: frameFrom(x, y, n, mul(axis(m, 3))), surfaceNormal: n };
+  return { ...c, size: c.size * h, depth: c.depth * k, bevel: c.bevel * k, curveRadius: c.curveRadius * h, box: c.box.map((v) => v * h) as TextConfig['box'], ...(c.eye ? { eye: c.eye * k } : {}), ...(c.span ? { span: [c.span[0] * k, c.span[1] * k] as [number, number] } : {}), localMatrix: frameFrom(x, y, n, mul(axis(m, 3))), surfaceNormal: n };
 }
 /** How far the surface under a raised text has moved along its normal. 0 if part of it is still where it was. */
 export function seatOf(P: Float32Array, c: TextConfig): number {
+  if (c.wrap) return 0; // lies on many surfaces at once; opening it lays it out anew
   const [x0, y0, x1, y1] = c.box, n = axis(c.localMatrix, 2), found: number[] = [];
   for (const [u, v] of [[0.5, 0.5], [0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]]) {
     const q = point(c.localMatrix, x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, 0);

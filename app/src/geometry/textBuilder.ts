@@ -47,6 +47,12 @@ export interface TextConfig {
   turn: number;
   /** outline box in the text plane, filled in when it is built */
   box: [number, number, number, number];
+  /** drawn as a box over the model: the letters lie on whatever is under them, seen against the z axis of `localMatrix` */
+  wrap?: boolean;
+  /** how far the eye was from the text plane when it was drawn; the letters are laid out along the lines of sight from there */
+  eye?: number;
+  /** lowest and highest point of the surface under a wrapped text, over the text plane */
+  span?: [number, number];
   /** spacing taken over from lettering that was read off a model; missing = as the font has it */
   fit?: Fit;
   /** cut into a surface that was changed later: only the shape is left, and Replace takes over */
@@ -214,6 +220,81 @@ export function draped(P: Float32Array, height: (x: number, y: number) => number
     else { const y = mid(q, r); todo.push([x, q, y], [p, x, y], [p, y, r]); }
   }
   return new Float32Array(out);
+}
+/**
+ * Wrap a text around any shape. The letters are cut out of a rubber sheet that falls onto the
+ * surface along the line of sight, so from there they read straight, and they touch it everywhere.
+ *
+ * The sheet is divided finer where the surface bends. Where there is nothing under it, or the
+ * surface drops away like a cliff, it is cut open. `lean` is how much longer a step along the line
+ * of sight is than one straight out of the surface; `from` and `to` turn it into the two sides of
+ * the solid, so letters are equally thick on a slope. Always closed: both sides use the same
+ * triangles and the walls stand on their rim.
+ */
+export function wrapped(ex: ExPoly[], under: (x: number, y: number) => { z: number; lean: number } | null, from: (lean: number) => number, to: (lean: number) => number, coarse: number, fine: number, deep: number): { mesh: Float32Array; lost: number; span: [number, number] } {
+  const X: number[] = [], Y: number[] = [], Z: number[] = [], K: number[] = [], tris: [number, number, number][] = [], todo: [number, number, number][] = [], mids = new Map<number, number>();
+  const add = (x: number, y: number): number => { X.push(x); Y.push(y); const u = under(x, y); Z.push(u ? u.z : NaN); K.push(u ? Math.min(3, u.lean) : 1); return X.length - 1; };
+  for (const e of ex) {
+    const x: number[] = [], y: number[] = [], ids = flat(e).map((l) => l.map((p) => { x.push(p.x / SCALE); y.push(p.y / SCALE); return x.length - 1; })), t = triangulate(x, y, ids), at = x.map((v, i) => add(v, y[i]));
+    for (let i = 0; i < t.length; i += 3) todo.push([at[t[i]], at[t[i + 1]], at[t[i + 2]]]);
+  }
+  /** Middle of an edge that has to be split, or −1. Asked twice, once from either side, it answers the same. */
+  const split = (a: number, b: number): number => {
+    const key = a < b ? a * 4194304 + b : b * 4194304 + a, was = mids.get(key);
+    if (was !== undefined) return was;
+    const l = Math.hypot(X[a] - X[b], Y[a] - Y[b]);
+    let m = -1;
+    if (l > fine && X.length < 70000) { const i = add((X[a] + X[b]) / 2, (Y[a] + Y[b]) / 2), d = Math.abs(Z[i] - (Z[a] + Z[b]) / 2), none = +Number.isNaN(Z[a]) + +Number.isNaN(Z[b]) + +Number.isNaN(Z[i]); if (l > coarse || (none ? none < 3 : d > 0.04)) m = i; }
+    mids.set(key, m);
+    return m;
+  };
+  while (todo.length) {
+    const t = todo.pop()!, m = [split(t[0], t[1]), split(t[1], t[2]), split(t[2], t[0])], n = m.filter((v) => v >= 0).length;
+    if (!n) { tris.push(t); continue; }
+    if (n === 3) { todo.push([t[0], m[0], m[2]], [m[0], t[1], m[1]], [m[2], m[1], t[2]], [m[0], m[1], m[2]]); continue; }
+    const k = n === 1 ? m.findIndex((v) => v >= 0) : (m.findIndex((v) => v < 0) + 1) % 3, [a, b, c] = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]], p = m[k], q = m[(k + 1) % 3];
+    if (n === 1) todo.push([a, p, c], [p, b, c]); else todo.push([p, b, q], [a, p, q], [a, q, c]);
+  }
+  if (X.length >= 70000 && fine < coarse) return wrapped(ex, under, from, to, coarse, fine * 1.8, deep); // a rough surface: every hair would cost more than it shows
+  const size = ([a, b, c]: number[]): number => ((X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a])) / 2;
+  let all = 0, kept = tris.filter((t) => {
+    const s = size(t); all += s;
+    const z = t.map((i) => Z[i]), drop = Math.max(...z) - Math.min(...z), l = Math.max(...t.map((i, k) => Math.hypot(X[i] - X[t[(k + 1) % 3]], Y[i] - Y[t[(k + 1) % 3]])));
+    return drop >= 0 && !(drop > 0.5 && drop > l * 7); // NaN fails too
+  });
+  // What lies far below a cliff is the inside of a hole, not a surface to write on.
+  {
+    const up = Int32Array.from(X, (_, i) => i), find = (i: number): number => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, near = new Map<number, number>(), on = new Set(kept), sides = new Set<number>();
+    for (const [a, b, c] of kept) { up[find(a)] = find(b); up[find(b)] = find(c); }
+    for (const t of kept) for (const i of t) sides.add(i);
+    for (const t of tris) if (!on.has(t)) for (const i of t) for (const j of t) { if (!sides.has(i) || !sides.has(j) || Z[i] >= Z[j]) continue; const r = find(i); if (r !== find(j)) near.set(r, Math.min(near.get(r) ?? Infinity, Z[j] - Z[i])); }
+    const area = new Map<number, number>();
+    for (const t of kept) { const r = find(t[0]); area.set(r, (area.get(r) ?? 0) + size(t)); }
+    kept = kept.filter((t) => { const r = find(t[0]); return (near.get(r) ?? 0) <= deep && area.get(r)! > 0.04; });
+  }
+  // Two pieces must not hang together by a single corner.
+  const E = (a: number, b: number): number => a * 4194304 + b;
+  let rim: [number, number][] = [];
+  for (let round = 0; round < 30; round++) {
+    const has = new Set(kept.flatMap((t) => t.map((a, k) => E(a, t[(k + 1) % 3])))), out = new Map<number, number>();
+    rim = [];
+    for (const t of kept) t.forEach((a, k) => { const b = t[(k + 1) % 3]; if (!has.has(E(b, a))) { rim.push([a, b]); out.set(a, (out.get(a) ?? 0) + 1); } });
+    const bad = new Set([...out].filter(([, n]) => n > 1).map(([v]) => v));
+    if (!bad.size) break;
+    kept = kept.filter((t) => !t.some((v) => bad.has(v)));
+  }
+  // Even out how steep it is from corner to corner, so the top of a letter runs smoothly over an edge.
+  let lean = Float64Array.from(K);
+  for (let round = 0; round < 6; round++) { const s = lean.slice(), n = new Float64Array(X.length).fill(1); for (const t of kept) for (const i of t) for (const j of t) if (i !== j) { s[i] += lean[j]; n[i]++; } lean = s.map((v, i) => v / n[i]); }
+  const lo = new Float64Array(X.length), hi = new Float64Array(X.length), span: [number, number] = [Infinity, -Infinity];
+  let left = 0;
+  for (const t of kept) { left += size(t); for (const i of t) if (!hi[i] && !lo[i]) { lo[i] = Z[i] + from(lean[i]); hi[i] = Z[i] + to(lean[i]); span[0] = Math.min(span[0], Z[i]); span[1] = Math.max(span[1], Z[i]); } }
+  const mesh = new Float32Array((kept.length * 2 + rim.length * 2) * 9);
+  let o = 0;
+  const put = (i: number, z: Float64Array): void => { mesh[o++] = X[i]; mesh[o++] = Y[i]; mesh[o++] = z[i]; };
+  for (const [a, b, c] of kept) { put(a, hi); put(b, hi); put(c, hi); put(a, lo); put(c, lo); put(b, lo); }
+  for (const [a, b] of rim) { put(a, lo); put(b, lo); put(b, hi); put(a, lo); put(b, hi); put(a, hi); }
+  return { mesh, lost: all ? Math.max(0, 1 - left / all) : 1, span: left ? span : [0, 0] };
 }
 export function moved(P: Float32Array, m: ArrayLike<number>): Float32Array { const o = new Float32Array(P.length); for (let i = 0; i < P.length; i += 3) for (let r = 0; r < 3; r++) o[i + r] = m[r] * P[i] + m[4 + r] * P[i + 1] + m[8 + r] * P[i + 2] + m[12 + r]; return o; }
 /** Closed, every edge shared by two triangles, wound outward. */

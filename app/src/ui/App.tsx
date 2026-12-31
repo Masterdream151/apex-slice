@@ -10,6 +10,8 @@ import { InlineTextEditor } from '../components/InlineTextEditor';
 import { toast, boxOfObject, geos, get, pickedPart, redo, set, setCursor, setLayers, shownParts, undo, useApp } from '../app/store';
 import { boxOfPart } from '../app/parts';
 import { SAMPLES } from '../samples';
+import { isClosed } from '../geometry/textBuilder';
+import { tree } from '../app/geometry';
 import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
 import { BackForward, PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
@@ -177,6 +179,16 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
 
 /** Helpers for automated tests, only reachable with #debug in the address. */
 const testing = (v: Stage | null) => ({
+  /** open raised text: distance of its corners from the bodies below, along the line of sight and to the nearest point */
+  textFit: () => {
+    const t = get().text, o = get().objects.find((q) => q.id === t?.obj), own = o?.parts.find((q) => q.text === t?.c.id);
+    if (!t || !o || !own) return null;
+    const P = geos.get(own.geo)!.positions, hosts = o.parts.filter((q) => !q.text).map((q) => tree(geos.get(q.geo)!)), near = (x: number, y: number, z: number): number => Math.min(...hosts.map((b) => b.closestPointToPoint(new THREE.Vector3(x, y, z))!.distance)), d: number[] = [], sunk: number[] = [];
+    for (let i = 0; i < P.length; i += 9) { const m = [0, 1, 2].map((k) => (P[i + k] + P[i + 3 + k] + P[i + 6 + k]) / 3), a = new THREE.Vector3(P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]).cross(new THREE.Vector3(P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2])).normalize(), n = a.dot(new THREE.Vector3(t.c.localMatrix[8], t.c.localMatrix[9], t.c.localMatrix[10])); if (n > 0.2) d.push(near(m[0], m[1], m[2])); else if (n < -0.2) { const r = new THREE.Raycaster(new THREE.Vector3(...m).addScaledVector(new THREE.Vector3(t.c.localMatrix[8], t.c.localMatrix[9], t.c.localMatrix[10]), 500), new THREE.Vector3(-t.c.localMatrix[8], -t.c.localMatrix[9], -t.c.localMatrix[10])), h = Math.min(...hosts.map((b) => b.raycastFirst(r.ray, THREE.DoubleSide)?.distance ?? Infinity)); sunk.push(500 - h); } }
+    d.sort((a, b) => a - b); sunk.sort((a, b) => a - b);
+    const at = (l: number[], q: number): number => +l[Math.min(l.length - 1, Math.floor(l.length * q))].toFixed(3);
+    return { tris: P.length / 9, depth: t.c.depth, out: [0, 0.05, 0.5, 0.95, 1].map((q) => at(d, q)), sunk: [0, 0.01, 0.5, 1].map((q) => at(sunk, q)), gap: Math.max(0, -at(sunk, 0)), closed: isClosed(P) };
+  },
   volume: (geo: string) => geos.get(geo)!.volume,
   pbox: (o: string, q: string) => { const x = get().objects.find((k) => k.id === o)!, b = boxOfPart(x, x.parts.find((k) => k.id === q)!); return [...b.min.toArray(), ...b.max.toArray()]; },
   meshes: () => [...geos.values()].map((g) => [g.tris, !!g.geometry.boundsTree, !!g.geometry.getAttribute('normal')]),

@@ -17,7 +17,7 @@ import type { Tool } from '../engine/solid';
 import { allFonts, fontNow, fontsNamed, loadFont } from '../fonts/fontRegistry';
 import { sheets } from '../fonts/glyphSheet';
 import { Reading, readText, Shape, Sheet, sheetOf } from '../geometry/readText';
-import { boundsOf, bridged, draped, eraseRelief, findRelief, Ground, hasIslands, isClosed, lineOf, missing, moved, outlineOf, placement, Relief, strokeOf, TextConfig, textMesh } from '../geometry/textBuilder';
+import { boundsOf, bridged, draped, eraseRelief, findRelief, Ground, hasIslands, isClosed, lineOf, missing, moved, outlineOf, placement, Relief, strokeOf, TextConfig, textMesh, wrapped, EMBED } from '../geometry/textBuilder';
 import { cross, faceAt, unit, V3 } from './face';
 import { geos, register, shells, uid } from './geometry';
 import { buildMesh } from '../engine/mesh';
@@ -63,6 +63,7 @@ function plain(o: SceneObject): SceneObject {
 }
 const toolOf = async (c: TextConfig, ref: string): Promise<Tool | null> => {
   const font = await loadFont(c.fontId), ex = shapes(outlineOf(font, c), c);
+  if (c.wrap) { const positions = ex.length ? wrapOf(ex, c, [ref]).mesh : null; return positions?.length ? { positions } : null; }
   return ex.length ? { positions: solidOf(ex, c, groundOf(ref, c, ex)) } : null;
 };
 const shapes = (ex: ExPoly[], c: TextConfig): ExPoly[] => (c.mode === 'cutout' && c.bridges ? bridged(ex) : ex);
@@ -101,6 +102,33 @@ function groundOf(geo: string, c: TextConfig, ex: ExPoly[]): Land {
 function solidOf(ex: ExPoly[], c: TextConfig, g: Land, bevel = 0): Float32Array {
   const { z0, z1 } = placement(c, g), m = textMesh(ex, z0, z1, bevel);
   return moved(g.height ? draped(m, g.height, Math.max(0.5, Math.hypot(c.box[2] - c.box[0], c.box[3] - c.box[1]) / 70)) : m, c.localMatrix);
+}
+
+/** A text laid over everything under it, as seen along its frame. `on` are the bodies it may lie on. */
+function wrapOf(ex: ExPoly[], c: TextConfig, on: string[]): { mesh: Float32Array; lost: number; span: [number, number]; tooDeep: boolean } {
+  const list = on.map(treeOf), m = c.localMatrix, eye = c.eye ?? 1e5, E = new THREE.Vector3(...point(m, 0, 0, eye)), n = new THREE.Vector3(...axis(m, 2)), ray = new THREE.Ray(E.clone(), new THREE.Vector3());
+  const first = (): THREE.Intersection | null => { let h: THREE.Intersection | null = null; for (const { bvh } of list) { const q = bvh.raycastFirst(ray, THREE.DoubleSide); if (q && (!h || q.distance < h.distance)) h = q; } return h; };
+  /** what the line of sight through this point of the text plane meets first */
+  const under = (x: number, y: number): { z: number; lean: number } | null => {
+    ray.origin.copy(E); ray.direction.set(...point(m, x, y, 0)).sub(E).normalize();
+    const h = first();
+    return h && { z: eye + h.distance * ray.direction.dot(n), lean: 1 / Math.max(0.05, Math.abs(h.face!.normal.dot(ray.direction))) };
+  };
+  const b = boundsOf(ex), all = ex.flatMap((e) => e.outer), step = Math.max(1, Math.floor(all.length / 60)), walls: number[] = [];
+  for (let i = 0; i < all.length; i += step) { // how thick the wall is, along the line of sight
+    const x = all[i].x / 1e4, y = all[i].y / 1e4, u = under(x, y);
+    if (!u) continue;
+    ray.origin.addScaledVector(ray.direction, (u.z - 0.01 - eye) / ray.direction.dot(n));
+    const back = first();
+    if (back) walls.push(back.distance);
+  }
+  walls.sort((p, q) => p - q);
+  const far = Math.max(...list.map((t) => t.far)), mid = walls[walls.length >> 1] ?? far, thin = walls[Math.floor(walls.length * 0.1)] ?? far, through = Math.max(mid, ...walls.filter((v) => v <= mid * 3)) + 0.3, d = c.depth, over = (k: number): number => 0.3 * k;
+  const to = c.mode === 'emboss' ? (k: number): number => d * k : over, from = c.mode === 'emboss' ? (k: number): number => -Math.min(EMBED * k, thin / 2) : c.mode === 'cutout' ? (): number => -through : (k: number): number => -d * k;
+  const wide = Math.hypot(b[2] - b[0], b[3] - b[1]), r = wrapped(ex, under, from, to, Math.max(0.6, wide / 60), Math.max(0.2, wide / 260), Math.max(3, c.size * 0.8));
+  // From the text plane onto the lines of sight: what is further away is as much larger as it looks smaller.
+  for (let i = 0; i < r.mesh.length; i += 3) { const k = 1 - r.mesh[i + 2] / eye; r.mesh[i] *= k; r.mesh[i + 1] *= k; }
+  return { mesh: r.mesh.length ? moved(r.mesh, m) : r.mesh, lost: r.lost, span: r.span, tooDeep: (c.mode === 'engrave' || c.mode === 'inlay') && d > thin - 0.2 };
 }
 
 /** Take the text out of its object and set aside what it is built on. */
@@ -151,6 +179,15 @@ export function newText(o: SceneObject, p: ScenePart, T: Topo, tri: number, m: n
   openText(o, c, { from: 'new', mm: true, auto: style.size, room: roomOf(T, tri, m) });
 }
 
+/**
+ * Start a text in a box drawn on the screen. `m` looks at the model the way the person does, `w` and
+ * `h` are the size of the box in mm. The letters fill the box until a height is chosen.
+ */
+export function wrapText(o: SceneObject, p: ScenePart, m: number[], eye: number, w: number, h: number): void {
+  const c: TextConfig = { ...style, bevel: 0, curveRadius: 0, id: uid('t'), text: 'Text', hostMeshId: p.id, localMatrix: m, surfaceNormal: axis(m, 2), turn: 0, box: [-w / 2, -h / 2, w / 2, h / 2], size: h, wrap: true, eye };
+  openText(o, c, { from: 'new', mm: true, auto: h * 1.5, room: [-w / 1.8, -h / 1.8, w / 1.8, h / 1.8] });
+}
+
 let timer = 0, running: Promise<void> | null = null, again = false;
 export function changeText(d: Partial<TextConfig>): void {
   const t = get().text;
@@ -163,12 +200,12 @@ export function changeText(d: Partial<TextConfig>): void {
     now.room = null;
   }
   const { fontId, size, depth, bevel, alignment, curveRadius, mode, slot, bridges } = { ...t.c, ...d };
-  style = { ...style, fontId, depth, bevel, alignment, curveRadius, mode, slot, bridges, ...(d.size !== undefined ? { size } : {}) };
+  style = { ...style, fontId, depth, ...(t.c.wrap ? {} : { bevel, curveRadius }), alignment, mode, slot, bridges, ...(d.size !== undefined ? { size } : {}) };
   set({ text: { ...t, c: { ...t.c, ...d } } });
   want(false);
 }
 /** Slide the text to another place, or another face. */
-export function moveTextTo(m: number[], turn: number): void { if (now) now.room = null; changeText({ localMatrix: m, surfaceNormal: axis(m, 2), turn }); }
+export function moveTextTo(m: number[], turn: number, eye?: number): void { if (now) now.room = null; changeText({ localMatrix: m, surfaceNormal: axis(m, 2), turn, ...(eye ? { eye } : {}) }); }
 
 /** Rebuild soon: 80 ms after the last key, and never two at once. */
 function want(soon: boolean): void { clearTimeout(timer); again = true; timer = window.setTimeout(() => void run(), soon ? 0 : 80); }
@@ -200,11 +237,13 @@ async function build(s: Session): Promise<void> {
   }
   c = { ...c, box };
   if (!ex.length) { show(s, s.home); note(s, c, { stroke: 0, islands: false, missing: missing(font, c.text), tooDeep: false }); return; }
-  const ref = s.bare?.geo ?? s.stem.geo, g = groundOf(ref, c, ex), cut = shapes(ex, c), hostSlot = s.stem.slot, name = c.text.trim().split('\n')[0].slice(0, 24) || 'Text';
-  const info: TextEdit['info'] = { stroke: strokeOf(ex), islands: c.mode === 'cutout' && hasIslands(cut), missing: missing(font, c.text), tooDeep: (c.mode === 'engrave' || c.mode === 'inlay') && c.depth > g.thick - 0.2 };
+  const ref = s.bare?.geo ?? s.stem.geo, cut = shapes(ex, c), wrap = c.wrap ? wrapOf(cut, c, [ref, ...(c.mode === 'emboss' ? s.home.parts.filter((p) => p.id !== s.stem.id && !p.hidden && !p.text).map((p) => p.geo) : [])]) : null, g = wrap ? null : groundOf(ref, c, ex), hostSlot = s.stem.slot, name = c.text.trim().split('\n')[0].slice(0, 24) || 'Text';
+  const info: TextEdit['info'] = { stroke: strokeOf(ex), islands: c.mode === 'cutout' && hasIslands(cut), missing: missing(font, c.text), tooDeep: wrap ? wrap.tooDeep : (c.mode === 'engrave' || c.mode === 'inlay') && c.depth > g!.thick - 0.2, lost: wrap?.lost };
+  if (wrap) c = { ...c, span: wrap.span };
   let host = s.stem, own: ScenePart | null = null;
-  const mesh = solidOf(cut, c, g, c.mode === 'emboss' ? c.bevel : 0);
-  if (!isClosed(mesh)) error = 'These letters could not be made into a clean solid. Try another font or size.';
+  const mesh = wrap ? wrap.mesh : solidOf(cut, c, g!, c.mode === 'emboss' ? c.bevel : 0);
+  if (wrap && !mesh.length) error = 'There is nothing under these letters. Drag the text onto the item.';
+  else if (!isClosed(mesh)) error = 'These letters could not be made into a clean solid. Try another font or size.';
   else if (c.mode === 'emboss') own = { id: s.own, name, geo: register(mesh), slot: c.slot ?? hostSlot, text: c.id };
   else {
     try {
@@ -224,7 +263,7 @@ async function build(s: Session): Promise<void> {
   note(s, c, info);
 }
 /** Tell the editor what came out, unless the person typed on in the meantime. */
-function note(s: Session, c: TextConfig, info: TextEdit['info']): void { if (s === now) set((g) => (g.text ? { text: { ...g.text, info, c: { ...g.text.c, box: c.box, ...(s.auto ? { size: c.size } : {}) } } } : {})); }
+function note(s: Session, c: TextConfig, info: TextEdit['info']): void { if (s === now) set((g) => (g.text ? { text: { ...g.text, info, c: { ...g.text.c, box: c.box, span: c.span, ...(s.auto ? { size: c.size } : {}) } } } : {})); }
 
 function over(): void { clearTimeout(timer); now = null; again = false; delete typing.hold; delete typing.settle; delete typing.cancel; delete typing.finish; set({ text: null }); }
 /** End typing with what is on the plate. */
@@ -275,6 +314,7 @@ export function textAt(o: SceneObject, p: ScenePart, at: V3): TextConfig | null 
   if (own) return own;
   for (const t of o.texts ?? []) {
     const c = scaleText(t, o.scale), q = local(c.localMatrix, at), e = 0.4;
+    if (c.wrap && c.span) { const k = 1 - q[2] / (c.eye ?? 1e5); q[0] /= k; q[1] /= k; if (q[0] > c.box[0] - e && q[0] < c.box[2] + e && q[1] > c.box[1] - e && q[1] < c.box[3] + e && (c.mode === 'cutout' ? q[2] < c.span[1] + e : q[2] > c.span[0] - c.depth * 3 - e && q[2] < c.span[1] + c.depth * 3 + e)) return t; continue; }
     if (q[0] > c.box[0] - e && q[0] < c.box[2] + e && q[1] > c.box[1] - e && q[1] < c.box[3] + e && q[2] < c.depth + e && (c.mode === 'cutout' || q[2] > -c.depth - e - Math.hypot(c.box[2], c.box[3]) / 2)) return t;
   }
   return null;

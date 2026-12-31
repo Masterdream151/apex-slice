@@ -44,7 +44,7 @@ export interface TextEdit {
   obj: string; c: TextConfig;
   /** just placed, or typed over old lettering that was wiped off */
   from: 'edit' | 'new' | 'replace';
-  info: { stroke: number; islands: boolean; missing: string[]; tooDeep: boolean; error?: string } | null;
+  info: { stroke: number; islands: boolean; missing: string[]; tooDeep: boolean; /** share of a wrapped text that has nothing under it */ lost?: number; error?: string } | null;
   /** what was read off the old lettering: `same` font, the `close`st one here, or `none` could be made out */
   read?: { how: 'same' | 'close' | 'none'; fontId: string; /** name in the file */ named?: string };
 }
@@ -128,7 +128,8 @@ export interface State {
   cut: CutOptions;
   detail: Detail; placed: DetailInfo | null;
   /** text tool: add or edit, or wipe old lettering and write anew */
-  textKind: 'add' | 'replace'; text: TextEdit | null;
+  /** by a tap, or by a box drawn over the model; `textWipe`: the box takes old lettering off first */
+  textKind: 'add' | 'box'; textWipe: boolean; text: TextEdit | null;
   /** label of a running modelling step; null = nothing is running */
   busy: string | null;
 
@@ -183,7 +184,7 @@ export const useApp = create<State>()(() => ({
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
   edge: { kind: 'round', size: 2, corners: false, info: null },
   plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, count: 2, dia: 5, gap: 0.2 },
-  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, textKind: 'add', text: null,
+  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, textKind: 'add', textWipe: false, text: null,
   events: [], job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
   dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,

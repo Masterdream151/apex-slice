@@ -38,7 +38,7 @@ function Bar({ phone }: { phone: boolean }) {
   useEffect(() => { let on = true; previewFont(id).then((f) => { if (on) setFamily(f); }, () => undefined); return () => { on = false; }; }, [id]);
   if (!edit) return null;
   const { c, info } = edit, font = fontOf(c.fontId), stroke = info?.stroke ? info.stroke / c.size : font.stroke, badge = badgeOf({ stroke, stencilSafe: font.stencilSafe }, c.size, nozzle), rows = Math.min(3, c.text.split('\n').length), curved = c.curveRadius !== 0;
-  const note = info?.error ?? (info?.missing.length ? `${font.name} has no ${info.missing.slice(0, 6).join(' ')}` : info?.tooDeep ? 'Deeper than the wall is thick. Use Cut through, or less depth.' : info?.islands ? 'The centers of closed letters will fall out. Turn on bridges or pick a stencil font.' : null);
+  const note = info?.error ?? (info?.missing.length ? `${font.name} has no ${info.missing.slice(0, 6).join(' ')}` : info?.tooDeep ? 'Deeper than the wall is thick. Use Cut through, or less depth.' : (info?.lost ?? 0) > 0.03 ? 'Part of the text is over a hole or past the edge, so it is left out. Drag it or make it smaller.' : info?.islands ? 'The centers of closed letters will fall out. Turn on bridges or pick a stencil font.' : null);
   const read = edit.read, was = read && c.fontId === read.fontId ? fontOf(read.fontId).name : null;
   const found = !read ? null : read.how === 'none' ? (c.text.trim() ? null : 'These letters could not be read. Type the words and pick a font.') : !was ? null : read.named && read.how !== 'same' ? `The file names the font ${read.named}. ${was} is the closest one here. If you have the font file, use Add font.` : read.how === 'same' ? `Same font as on the model: ${was}.` : `Closest font here: ${was}. If you have the original font file, use Add font.`;
   const press = (e: React.KeyboardEvent): void => {
@@ -77,11 +77,11 @@ function Bar({ phone }: { phone: boolean }) {
       {more && (
         <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 border-t border-line2/70 p-2.5">
           <Field label="Turn" id="t-turn"><NumberField id="t-turn" className="w-[82px]" value={c.turn} min={-180} max={180} step={5} digits={1} unit="°" onChange={(turn) => change({ turn })} /></Field>
-          <Field label="Bevel" id="t-bev"><NumberField id="t-bev" className={cx('w-[82px]', c.mode !== 'emboss' && 'pointer-events-none opacity-40')} value={c.mode === 'emboss' ? c.bevel : 0} min={0} max={5} step={0.1} digits={2} unit="mm" onChange={(bevel) => change({ bevel })} /></Field>
+          <Field label="Bevel" id="t-bev"><NumberField id="t-bev" className={cx('w-[82px]', (c.mode !== 'emboss' || c.wrap) && 'pointer-events-none opacity-40')} value={c.mode === 'emboss' && !c.wrap ? c.bevel : 0} min={0} max={5} step={0.1} digits={2} unit="mm" onChange={(bevel) => change({ bevel })} /></Field>
           <Field label="On a curve" id="t-arc"><Toggle id="t-arc" value={curved} onChange={(v) => change({ curveRadius: v ? Math.max(5, Math.round((c.box[2] - c.box[0]) * 0.7)) : 0 })} /></Field>
           <Field label="Curve radius" id="t-rad"><NumberField id="t-rad" className={cx('w-[82px]', !curved && 'pointer-events-none opacity-40')} value={c.curveRadius} min={-2000} max={2000} step={1} digits={1} unit="mm" onChange={(curveRadius) => change({ curveRadius })} /></Field>
           <span className="flex gap-1" role="group" aria-label="Alignment">{([['left', AlignLeft], ['center', AlignCenter], ['right', AlignRight]] as const).map(([k, I]) => <button key={k} type="button" aria-label={`Align ${k}`} title={`Align lines ${k}`} aria-pressed={c.alignment === k} onClick={() => change({ alignment: k })} className={cx('grid h-8 flex-1 place-items-center rounded-md pointer-coarse:h-10', c.alignment === k ? 'bg-raise text-ink' : 'text-dim hover:text-ink')}><I size={16} /></button>)}</span>
-          <span className="flex gap-1.5 [&_button]:flex [&_button]:h-8 [&_button]:flex-1 [&_button]:items-center [&_button]:justify-center [&_button]:gap-1.5 [&_button]:whitespace-nowrap [&_button]:rounded-md [&_button]:bg-raise [&_button]:text-[13px] pointer-coarse:[&_button]:h-10"><button type="button" onClick={newline} title="Shift Enter"><CornerDownLeft size={14} />New line</button><button type="button" onClick={() => hooks.text?.({ centre: true })} title="To the middle of the face"><Crosshair size={14} />Center</button></span>
+          <span className="flex gap-1.5 [&_button]:flex [&_button]:h-8 [&_button]:flex-1 [&_button]:items-center [&_button]:justify-center [&_button]:gap-1.5 [&_button]:whitespace-nowrap [&_button]:rounded-md [&_button]:bg-raise [&_button]:text-[13px] pointer-coarse:[&_button]:h-10"><button type="button" onClick={newline} title="Shift Enter"><CornerDownLeft size={14} />New line</button><button type="button" disabled={c.wrap} onClick={() => hooks.text?.({ centre: true })} title="To the middle of the face"><Crosshair size={14} />Center</button></span>
           {curved && <p className="col-span-2 text-[13px] text-faint">A minus radius bends the line the other way.</p>}
         </div>
       )}
@@ -97,11 +97,12 @@ const More = ({ on, flip }: { on: boolean; flip: () => void }) => <button type="
 
 /** Settings of the Text tool while no text is open. */
 export function TextPanel() {
-  const kind = useApp((s) => s.textKind), open = useApp((s) => !!s.text), tap = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+  const kind = useApp((s) => s.textKind), wipe = useApp((s) => s.textWipe), open = useApp((s) => !!s.text), tap = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
   return (
     <div className="space-y-2">
-      <Segmented value={kind} onChange={(textKind) => set({ textKind })} options={[['add', 'Tap'], ['replace', 'Draw a box']]} className="[&_button]:px-1" />
-      <p className="text-dim">{open ? 'Type, then press Done. Drag the text to move it.' : kind === 'add' ? `${tap} any text to edit it in its own font. ${tap} an empty surface to write something new.` : `Drag a box around the text on the model. Use this if tapping it does not work.`}</p>
+      <Segmented value={kind} onChange={(textKind) => set({ textKind })} options={[['add', 'Tap'], ['box', 'Draw a box']]} className="[&_button]:px-1" />
+      <p className="text-dim">{open ? 'Type, then press Done. Drag the text to move it.' : kind === 'add' ? `${tap} any text to edit it in its own font. ${tap} an empty surface to write something new.` : wipe ? 'Drag a box around old letters. They are taken off and you type new ones.' : 'Turn the item the way you want to read it, then drag a box over it. The words wrap onto every surface in the box and read straight from where you are looking.'}</p>
+      {kind === 'box' && !open && <Field label="Remove old letters first" id="t-wipe"><Toggle id="t-wipe" value={wipe} onChange={(textWipe) => set({ textWipe })} /></Field>}
     </div>
   );
 }

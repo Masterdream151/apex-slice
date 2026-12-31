@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { flushSync } from 'react-dom';
 import { hooks } from '../app/slicer';
 import { faceAt, V3 } from '../app/face';
-import { finishText, lettersAt, moveTextTo, newText, openText, replaceAt, Target } from '../app/text';
+import { finishText, lettersAt, moveTextTo, newText, openText, replaceAt, Target, wrapText } from '../app/text';
 import { get, set, State, toast } from '../app/store';
 import { axis, frameFrom, local, point } from '../app/textframe';
 import { frameOf } from '../engine/solid';
@@ -19,7 +19,7 @@ export class TextTool implements Tool3D {
   private box = new Glow(0x22e6ff, 0.001, 2.5);
   private hint = new Glow(0xff9f2e, 0.55, 2.5);
   private band = document.createElement('div');
-  private grab: { x: number; y: number; at: V3; moved: boolean } | null = null;
+  private grab: { x: number; y: number; at: V3; moved: boolean; /** from the finger to the middle of a wrapped text, px */ off?: [number, number] } | null = null;
   private sweep: { x: number; y: number; x1: number; y1: number; hit: THREE.Intersection | null } | null = null;
   private seen: { p: Float32Array; tri: number; tris: Set<number> | null } | null = null;
 
@@ -65,11 +65,11 @@ export class TextTool implements Tool3D {
     const s = hit && spotOf(hit);
     if (!s) return;
     let q = targetAt(s, this.v.cam);
-    if (get().textKind !== 'replace' && e && !lettersAt(q)?.sure) { // between two letters, or just beside one
+    if (e && !lettersAt(q)?.sure) { // between two letters, or just beside one
       const far = e.pointerType === 'touch' ? 16 : 8, near = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([x, y]) => this.v.pickAt(e.clientX + x * far, e.clientY + y * far));
       for (const h of near) { const n = h && spotOf(h); if (!n || (n.p.id === s.p.id && n.T.flat[n.tri] === s.T.flat[s.tri])) continue; const t = targetAt(n, this.v.cam); if (lettersAt(t)?.sure) { q = t; break; } }
     }
-    if (get().textKind === 'replace' || lettersAt(q)?.sure) { this.replace(q); return; } // writing that came with the model opens with its own words and font
+    if (lettersAt(q)?.sure) { this.replace(q); return; } // writing that came with the model opens with its own words and font
     flushSync(() => newText(s.o, s.p, s.T, s.tri, this.plane(s)));
   }
   /** Upright on walls; on level faces it reads left to right as seen now. */
@@ -106,7 +106,7 @@ export class TextTool implements Tool3D {
     if (this.sweep || this.grab) return;
     const hit = this.v.pickAt(x, y), t = pickText(hit), edit = get().text, s = hit && spotOf(hit);
     this.v.canvas.style.cursor = t ? (edit && t.c.id === edit.c.id ? 'move' : 'text') : hit ? (edit ? '' : 'crosshair') : '';
-    if (edit || get().textKind !== 'replace' || !s || t) { if (this.hint.group.visible) { this.hint.hide(); this.seen = null; this.v.invalidate(); } return; }
+    if (edit || get().textKind !== 'box' || !get().textWipe || !s || t) { if (this.hint.group.visible) { this.hint.hide(); this.seen = null; this.v.invalidate(); } return; }
     if (this.seen && this.seen.p === s.T.pos && (this.seen.tri === s.tri || this.seen.tris?.has(s.tri))) return;
     const r = peekRelief(s, this.v.cam);
     this.seen = { p: s.T.pos, tri: s.tri, tris: r?.tris ?? null };
@@ -126,7 +126,9 @@ export class TextTool implements Tool3D {
       this.grab = { x: e.clientX, y: e.clientY, at: t.spot.at, moved: false };
       return true;
     }
-    if (get().textKind !== 'replace' || !s) return false;
+    if (get().textKind !== 'box') return false;
+    // A box may begin a little beside the model.
+    if (!s && ![[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].some(([x, y]) => [24, 56].some((r) => this.v.pickAt(e.clientX + x * r, e.clientY + y * r)))) return false;
     this.sweep = { x: e.clientX, y: e.clientY, x1: e.clientX, y1: e.clientY, hit };
     return true;
   }
@@ -142,6 +144,16 @@ export class TextTool implements Tool3D {
     const t = get().text, o = get().objects.find((q) => q.id === t?.obj);
     if (!g || !t || !o || (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) < 5)) return;
     g.moved = true;
+    if (t.c.wrap) { // it lands on whatever is under it now, facing the person as before
+      const rect = this.v.canvas.getBoundingClientRect(), c = new THREE.Vector3(...axis(t.c.localMatrix, 3)).applyMatrix4(frameMatrix(o)).project(this.v.cam);
+      g.off ??= [((c.x + 1) / 2) * rect.width + rect.left - g.x, ((1 - c.y) / 2) * rect.height + rect.top - g.y];
+      const X = e.clientX + g.off[0], Y = e.clientY + g.off[1], hit = this.v.pickAt(X, Y) ?? this.v.pickAt(e.clientX, e.clientY);
+      if (hit?.object.userData.object !== o.id) return;
+      const ray = this.v.rayAt(X, Y), look = ray.direction.clone();
+      const d = hit.point.clone().sub(ray.origin).dot(look);
+      moveTextTo(this.facing(o, look, ray.at(d, new THREE.Vector3()), t.c.turn), t.c.turn, d);
+      return;
+    }
     const M = frameMatrix(o), m = t.c.localMatrix, n = new THREE.Vector3(...axis(m, 2)).transformDirection(M), hit = this.v.pickAt(e.clientX, e.clientY), s = hit && spotOf(hit);
     // Onto another face of the same part, or along the plane it is in.
     if (s && s.p.id === t.c.hostMeshId && hit.face && new THREE.Vector3(s.T.nor[s.tri * 3], s.T.nor[s.tri * 3 + 1], s.T.nor[s.tri * 3 + 2]).transformDirection(M).dot(n) < 0.999 && Math.abs(local(m, s.at)[2]) > 0.3 && !pickText(hit)) { g.at = s.at; moveTextTo(this.plane(s, t.c.turn), t.c.turn); return; }
@@ -158,15 +170,34 @@ export class TextTool implements Tool3D {
     this.sweep = null; this.grab = null; this.band.style.display = 'none';
     if (!w) return;
     if (Math.hypot(w.x1 - w.x, w.y1 - w.y) < 6) { this.tap(w.hit); return; }
-    const q = targetIn(Math.min(w.x, w.x1), Math.min(w.y, w.y1), Math.max(w.x, w.x1), Math.max(w.y, w.y1), (x, y) => this.v.pickAt(x, y), (x, y) => this.v.rayAt(x, y), this.v.cam);
-    this.replace(q);
+    const b = [Math.min(w.x, w.x1), Math.min(w.y, w.y1), Math.max(w.x, w.x1), Math.max(w.y, w.y1)] as const, q = targetIn(...b, (x, y) => this.v.pickAt(x, y), (x, y) => this.v.rayAt(x, y), this.v.cam);
+    if (get().textWipe) { this.replace(q); return; }
+    if (q && q.T.n < 250000 && lettersAt(q)?.sure) { this.replace(q); return; } // a box around words that are there already edits them
+    if (!this.wrap(...b)) toast('There is nothing under that box. Draw it over the item.', 'info', 4000);
+  }
+  /** Lay a new text over what the box covers, facing the person. */
+  private wrap(x0: number, y0: number, x1: number, y1: number): boolean {
+    if (get().busy !== null || x1 - x0 < 6 || y1 - y0 < 6) return false;
+    const spots = new Map<string, { s: Spot; n: number }>(), deep: number[] = [], cam = this.v.cam, look = this.v.rayAt((x0 + x1) / 2, (y0 + y1) / 2).direction.clone();
+    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const h = this.v.pickAt(x0 + ((x1 - x0) * (i + 0.5)) / 9, y0 + ((y1 - y0) * (j + 0.5)) / 9), s = h && spotOf(h); if (!s) continue; const k = `${s.o.id} ${s.p.id}`, was = spots.get(k); if (was) was.n++; else spots.set(k, { s, n: 1 }); }
+    const best = [...spots.values()].sort((a, b) => b.n - a.n)[0]?.s;
+    if (!best) return false;
+    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const h = this.v.pickAt(x0 + ((x1 - x0) * (i + 0.5)) / 9, y0 + ((y1 - y0) * (j + 0.5)) / 9); if (h?.object.userData.object === best.o.id) deep.push(h.point.clone().sub(cam.position).dot(look)); }
+    const d = deep.sort((a, b) => a - b)[deep.length >> 1], at = cam.position.clone().addScaledVector(look, d), mm = this.v.pixel(at);
+    flushSync(() => wrapText(best.o, best.p, this.facing(best.o, look, at, 0), d, (x1 - x0) * mm, (y1 - y0) * mm));
+    return true;
+  }
+  /** A text plane that looks at the person: x to the right of the screen, z towards the eye. */
+  private facing(o: State['objects'][0], look: THREE.Vector3, at: THREE.Vector3, turn: number): number[] {
+    const z = look.clone().negate(), x = new THREE.Vector3(1, 0, 0).applyQuaternion(this.v.cam.quaternion).addScaledVector(z, -new THREE.Vector3(1, 0, 0).applyQuaternion(this.v.cam.quaternion).dot(z)).normalize(), y = z.clone().cross(x), inv = frameMatrix(o).invert(), v = (q: THREE.Vector3): V3 => { q.transformDirection(inv); return [q.x, q.y, q.z]; }, p = at.clone().applyMatrix4(inv);
+    return turned(frameFrom(v(x), v(y), v(z), [p.x, p.y, p.z]), (turn * Math.PI) / 180);
   }
 
   /* ---- drawing ---------------------------------------------------------------- */
 
   sync(s: State, p: State | null): void {
     if (p?.text && !s.text && this.back) { this.back = false; setTimeout(() => { if (get().tool === 'text' && !get().text) set({ tool: 'move' }); }, 0); }
-    if (p && (s.objects !== p.objects || s.textKind !== p.textKind)) { this.hint.hide(); this.seen = null; }
+    if (p && (s.objects !== p.objects || s.textKind !== p.textKind || s.textWipe !== p.textWipe)) { this.hint.hide(); this.seen = null; }
     if (!p || s.text !== p.text || s.objects !== p.objects) this.draw();
   }
   private edges(m: number[], [x0, y0, x1, y1]: ArrayLike<number> & Iterable<number>, z: number, pad = 0.8): Float32Array {
