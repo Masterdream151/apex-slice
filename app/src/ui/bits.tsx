@@ -36,16 +36,17 @@ export function Button({ children, onClick, tone = 'plain', disabled, className,
  * Number input that commits on blur / Enter, clamps to its range, and steps with the
  * arrow keys (Shift = ×10). `null` shows an empty field (mixed selection).
  */
-export function NumberField({ value, onChange, min, max, step = 1, digits = 3, unit, id, label, className, live = true }: {
-  value: number | null; onChange: (v: number) => void; min?: number; max?: number; step?: number; digits?: number; unit?: string; id?: string; label?: string; className?: string; /** false: arrow keys only edit the text, Enter carries it out */ live?: boolean;
+export function NumberField({ value, onChange, min, max, step = 1, digits = 3, unit, id, label, className, live = true, soon }: {
+  value: number | null; onChange: (v: number) => void; min?: number; max?: number; step?: number; digits?: number; unit?: string; id?: string; label?: string; className?: string; /** false: arrow keys only edit the text, Enter carries it out */ live?: boolean; /** carry out what is typed after a short pause, without Enter */ soon?: boolean;
 }) {
   const shown = value === null ? '' : String(+value.toFixed(digits));
   const [text, setText] = useState(shown);
-  const editing = useRef(false);
+  const editing = useRef(false), wait = useRef(0);
+  useEffect(() => () => clearTimeout(wait.current), []);
   useEffect(() => { if (!editing.current) setText(shown); }, [shown]);
   const clamp = (v: number): number => Math.max(min ?? -Infinity, Math.min(max ?? Infinity, v));
   const commit = (): void => {
-    editing.current = false;
+    editing.current = false; clearTimeout(wait.current);
     const v = parseFloat(text.replace(',', '.'));
     if (Number.isFinite(v)) { const c = clamp(v); setText(String(+c.toFixed(digits))); if (c !== value) onChange(c); } else setText(shown);
   };
@@ -54,7 +55,7 @@ export function NumberField({ value, onChange, min, max, step = 1, digits = 3, u
       <input
         id={id} aria-label={label} inputMode="decimal" value={text} className="w-full min-w-0 bg-transparent pl-2 pr-1 text-right"
         onFocus={(e) => { editing.current = true; e.currentTarget.select(); }}
-        onChange={(e) => setText(e.target.value)} onBlur={commit}
+        onChange={(e) => { setText(e.target.value); clearTimeout(wait.current); const v = parseFloat(e.target.value.replace(',', '.')); if (soon && v >= (min ?? -Infinity) && v <= (max ?? Infinity)) wait.current = window.setTimeout(() => onChange(v), 500); }} onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur(); // leaving the field commits it
           if (e.key === 'Escape') { editing.current = false; setText(shown); e.currentTarget.blur(); }

@@ -27,6 +27,8 @@ export interface TextConfig {
   fontId: string;
   /** height of a capital letter */
   size: number;
+  /** the height that counts as 100 %: what it had when it was put on */
+  full?: number;
   /** how far it stands out, or how deep it goes in */
   depth: number;
   bevel: number;
@@ -233,7 +235,12 @@ export function draped(P: Float32Array, height: (x: number, y: number) => number
  */
 export function wrapped(ex: ExPoly[], under: (x: number, y: number) => { z: number; lean: number } | null, from: (lean: number) => number, to: (lean: number) => number, coarse: number, fine: number, deep: number): { mesh: Float32Array; lost: number; span: [number, number] } {
   const X: number[] = [], Y: number[] = [], Z: number[] = [], K: number[] = [], tris: [number, number, number][] = [], todo: [number, number, number][] = [], mids = new Map<number, number>();
-  const add = (x: number, y: number): number => { X.push(x); Y.push(y); const u = under(x, y); Z.push(u ? u.z : NaN); K.push(u ? Math.min(3, u.lean) : 1); return X.length - 1; };
+  /** How steep it is around a point, the same whatever triangles meet there: the top of a letter stays smooth over facets and edges. */
+  const cell = coarse * 0.6, rays = new Map<number, number>(), nodes = new Map<number, number>(), keyOf = (i: number, j: number): number => (i + 32768) * 65536 + j + 32768;
+  const seen = (i: number, j: number): number => { const k = keyOf(i, j); let v = rays.get(k); if (v === undefined) { const u = under(i * cell, j * cell); rays.set(k, (v = u ? Math.min(3, u.lean) : NaN)); } return v; };
+  const node = (i: number, j: number, here: number): number => { const k = keyOf(i, j), was = nodes.get(k); if (was !== undefined) return was; let t = 0, n = 0; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const v = seen(i + a, j + b); if (v === v) { t += v; n++; } } const v = n ? t / n : Math.min(3, here); nodes.set(k, v); return v; };
+  const slope = (x: number, y: number, here: number): number => { const u = x / cell, v = y / cell, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (node(i, j, here) * (1 - f) + node(i + 1, j, here) * f) * (1 - g) + (node(i, j + 1, here) * (1 - f) + node(i + 1, j + 1, here) * f) * g; };
+  const add = (x: number, y: number): number => { X.push(x); Y.push(y); const u = under(x, y); Z.push(u ? u.z : NaN); K.push(u ? slope(x, y, u.lean) : 1); return X.length - 1; };
   for (const e of ex) {
     const x: number[] = [], y: number[] = [], ids = flat(e).map((l) => l.map((p) => { x.push(p.x / SCALE); y.push(p.y / SCALE); return x.length - 1; })), t = triangulate(x, y, ids), at = x.map((v, i) => add(v, y[i]));
     for (let i = 0; i < t.length; i += 3) todo.push([at[t[i]], at[t[i + 1]], at[t[i + 2]]]);
@@ -244,7 +251,7 @@ export function wrapped(ex: ExPoly[], under: (x: number, y: number) => { z: numb
     if (was !== undefined) return was;
     const l = Math.hypot(X[a] - X[b], Y[a] - Y[b]);
     let m = -1;
-    if (l > fine && X.length < 70000) { const i = add((X[a] + X[b]) / 2, (Y[a] + Y[b]) / 2), d = Math.abs(Z[i] - (Z[a] + Z[b]) / 2), none = +Number.isNaN(Z[a]) + +Number.isNaN(Z[b]) + +Number.isNaN(Z[i]); if (l > coarse || (none ? none < 3 : d > 0.04)) m = i; }
+    if (l > fine && X.length < 70000) { const i = add((X[a] + X[b]) / 2, (Y[a] + Y[b]) / 2), d = Math.abs(Z[i] - (Z[a] + Z[b]) / 2), none = +Number.isNaN(Z[a]) + +Number.isNaN(Z[b]) + +Number.isNaN(Z[i]); if (l > coarse || (none ? none < 3 : d > (l > coarse / 3 ? 0.02 : 0.04) || (l > coarse / 3 && Math.abs(to(K[i]) - (to(K[a]) + to(K[b])) / 2) > 0.03))) m = i; }
     mids.set(key, m);
     return m;
   };
@@ -285,7 +292,7 @@ export function wrapped(ex: ExPoly[], under: (x: number, y: number) => { z: numb
   }
   // Even out how steep it is from corner to corner, so the top of a letter runs smoothly over an edge.
   let lean = Float64Array.from(K);
-  for (let round = 0; round < 6; round++) { const s = lean.slice(), n = new Float64Array(X.length).fill(1); for (const t of kept) for (const i of t) for (const j of t) if (i !== j) { s[i] += lean[j]; n[i]++; } lean = s.map((v, i) => v / n[i]); }
+  for (let round = 0; round < 2; round++) { const s = lean.slice(), n = new Float64Array(X.length).fill(1); for (const t of kept) for (const i of t) for (const j of t) if (i !== j) { s[i] += lean[j]; n[i]++; } lean = s.map((v, i) => v / n[i]); }
   const lo = new Float64Array(X.length), hi = new Float64Array(X.length), span: [number, number] = [Infinity, -Infinity];
   let left = 0;
   for (const t of kept) { left += size(t); for (const i of t) if (!hi[i] && !lo[i]) { lo[i] = Z[i] + from(lean[i]); hi[i] = Z[i] + to(lean[i]); span[0] = Math.min(span[0], Z[i]); span[1] = Math.max(span[1], Z[i]); } }

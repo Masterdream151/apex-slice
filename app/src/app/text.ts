@@ -149,7 +149,7 @@ async function prepare(s: Session, o: SceneObject, c: TextConfig): Promise<void>
 
 /** Flat room around the text plane, for letters that should not run over the edge. */
 function roomOf(T: Topo, tri: number, m: number[]): Session['room'] {
-  const f = faceAt(T, tri, [m[12], m[13], m[14]], 0), r: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  const at: V3 = [m[12], m[13], m[14]], f = faceAt(T, tri, at), r: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const t of f.tris) for (let k = 0; k < 3; k++) { const q = local(m, T.pos.subarray(t * 9 + k * 3, t * 9 + k * 3 + 3)); r[0] = Math.min(r[0], q[0]); r[1] = Math.min(r[1], q[1]); r[2] = Math.max(r[2], q[0]); r[3] = Math.max(r[3], q[1]); }
   return r;
 }
@@ -164,6 +164,7 @@ export function openText(o: SceneObject, c: TextConfig, how: { from: TextEdit['f
   const g = get(), home = plain(o), was = o.parts.find((p) => p.text === c.id), host = o.parts.find((p) => p.id === c.hostMeshId);
   if (!host) return;
   if (home !== o && !how.mm) c = home.texts?.find((t) => t.id === c.id) ?? scaleText(c, o.scale);
+  c = { ...c, full: c.full ?? c.size };
   if (was) c = { ...c, slot: was.slot === host.slot ? null : was.slot }; // the plate list may have changed it
   const s: Session = { from: how.undo ?? { objects: g.objects, selected: g.selected }, home, stem: home.parts.find((p) => p.id === c.hostMeshId)!, bare: null, own: was?.id ?? uid('p'), auto: how.auto ?? null, room: how.room ?? null, first: c, ready: Promise.resolve(), touched: how.from !== 'edit' };
   now = s;
@@ -192,12 +193,11 @@ let timer = 0, running: Promise<void> | null = null, again = false;
 export function changeText(d: Partial<TextConfig>): void {
   const t = get().text;
   if (!t || !now) return;
-  if (d.size !== undefined) now.auto = null;
+  if (d.size !== undefined || d.localMatrix || d.turn !== undefined) now.auto = null; // from here on it keeps its size, turned or moved
   if (d.fontId && d.fontId !== t.c.fontId && t.c.fit) d = { ...d, fit: { wide: 1, track: 0, gap: t.c.fit.gap } }; // letter spacing belonged to the other font
   if (d.turn !== undefined && !d.localMatrix) {
     const a = ((d.turn - t.c.turn) * Math.PI) / 180, m = t.c.localMatrix, x = axis(m, 0), y = axis(m, 1), c = Math.cos(a), s = Math.sin(a);
     d = { ...d, localMatrix: frameFrom([0, 1, 2].map((k) => x[k] * c + y[k] * s) as V3, [0, 1, 2].map((k) => y[k] * c - x[k] * s) as V3, axis(m, 2), axis(m, 3)) };
-    now.room = null;
   }
   const { fontId, size, depth, bevel, alignment, curveRadius, mode, slot, bridges } = { ...t.c, ...d };
   style = { ...style, fontId, depth, ...(t.c.wrap ? {} : { bevel, curveRadius }), alignment, mode, slot, bridges, ...(d.size !== undefined ? { size } : {}) };
@@ -205,7 +205,7 @@ export function changeText(d: Partial<TextConfig>): void {
   want(false);
 }
 /** Slide the text to another place, or another face. */
-export function moveTextTo(m: number[], turn: number, eye?: number): void { if (now) now.room = null; changeText({ localMatrix: m, surfaceNormal: axis(m, 2), turn, ...(eye ? { eye } : {}) }); }
+export function moveTextTo(m: number[], turn: number, eye?: number): void { changeText({ localMatrix: m, surfaceNormal: axis(m, 2), turn, ...(eye ? { eye } : {}) }); }
 
 /** Rebuild soon: 80 ms after the last key, and never two at once. */
 function want(soon: boolean): void { clearTimeout(timer); again = true; timer = window.setTimeout(() => void run(), soon ? 0 : 80); }
@@ -235,7 +235,7 @@ async function build(s: Session): Promise<void> {
     const w = 1.8 * Math.min(-s.room[0], s.room[2]), h = 1.8 * Math.min(-s.room[1], s.room[3]), k = Math.min(1, w / (box[2] - box[0]), h / (box[3] - box[1]));
     if (k < 1 && k > 0.02) { c = { ...c, size: Math.floor(s.auto * k * 20) / 20 || s.auto * k }; ex = outlineOf(font, c); box = boundsOf(ex); }
   }
-  c = { ...c, box };
+  c = { ...c, box, ...(s.auto ? { full: c.size } : {}) };
   if (!ex.length) { show(s, s.home); note(s, c, { stroke: 0, islands: false, missing: missing(font, c.text), tooDeep: false }); return; }
   const ref = s.bare?.geo ?? s.stem.geo, cut = shapes(ex, c), wrap = c.wrap ? wrapOf(cut, c, [ref, ...(c.mode === 'emboss' ? s.home.parts.filter((p) => p.id !== s.stem.id && !p.hidden && !p.text).map((p) => p.geo) : [])]) : null, g = wrap ? null : groundOf(ref, c, ex), hostSlot = s.stem.slot, name = c.text.trim().split('\n')[0].slice(0, 24) || 'Text';
   const info: TextEdit['info'] = { stroke: strokeOf(ex), islands: c.mode === 'cutout' && hasIslands(cut), missing: missing(font, c.text), tooDeep: wrap ? wrap.tooDeep : (c.mode === 'engrave' || c.mode === 'inlay') && c.depth > g!.thick - 0.2, lost: wrap?.lost };
@@ -244,14 +244,14 @@ async function build(s: Session): Promise<void> {
   const mesh = wrap ? wrap.mesh : solidOf(cut, c, g!, c.mode === 'emboss' ? c.bevel : 0);
   if (wrap && !mesh.length) error = 'There is nothing under these letters. Drag the text onto the item.';
   else if (!isClosed(mesh)) error = 'These letters could not be made into a clean solid. Try another font or size.';
-  else if (c.mode === 'emboss') own = { id: s.own, name, geo: register(mesh), slot: c.slot ?? hostSlot, text: c.id };
+  else if (c.mode === 'emboss') own = { id: s.own, name, geo: register(mesh, undefined, !!wrap || !!g?.height), slot: c.slot ?? hostSlot, text: c.id };
   else {
     try {
       const r = await solid({ op: c.mode === 'inlay' ? 'inlay' : 'cut', base: bodyOf(s.home, s.stem), tools: [{ positions: mesh }] });
       if (s !== now) return;
       const b: Bare = s.bare ?? { geo: s.stem.geo, paint: s.stem.paint, cuts: s.stem.cuts };
       host = { ...s.stem, geo: register(r.parts[0].positions), paint: r.parts[0].paint, cuts: undefined, bare: { geo: b.geo, paint: b.paint, cuts: b.cuts, with: r.parts[0].paint } };
-      if (c.mode === 'inlay' && r.parts[1]?.positions.length) own = { id: s.own, name, geo: register(r.parts[1].positions), slot: c.slot ?? hostSlot, text: c.id };
+      if (c.mode === 'inlay' && r.parts[1]?.positions.length) own = { id: s.own, name, geo: register(r.parts[1].positions, undefined, !!wrap || !!g?.height), slot: c.slot ?? hostSlot, text: c.id };
     } catch (e) { error = (e as Error).message; }
   }
   if (s !== now) return;
@@ -263,7 +263,7 @@ async function build(s: Session): Promise<void> {
   note(s, c, info);
 }
 /** Tell the editor what came out, unless the person typed on in the meantime. */
-function note(s: Session, c: TextConfig, info: TextEdit['info']): void { if (s === now) set((g) => (g.text ? { text: { ...g.text, info, c: { ...g.text.c, box: c.box, span: c.span, ...(s.auto ? { size: c.size } : {}) } } } : {})); }
+function note(s: Session, c: TextConfig, info: TextEdit['info']): void { if (s === now) set((g) => (g.text ? { text: { ...g.text, info, c: { ...g.text.c, box: c.box, span: c.span, ...(s.auto ? { size: c.size, full: c.size } : {}) } } } : {})); }
 
 function over(): void { clearTimeout(timer); now = null; again = false; delete typing.hold; delete typing.settle; delete typing.cancel; delete typing.finish; set({ text: null }); }
 /** End typing with what is on the plate. */

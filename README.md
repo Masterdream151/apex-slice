@@ -56,6 +56,8 @@ All of these take exact numbers as well as dragging, and all can be undone.
 
 **Write over any shape.** Choose **Draw a box**, turn the model the way you want to read the words and drag a box over it. The letters wrap onto every surface in the box, over edges, curves and several pieces, and read straight from where you were looking. Parts of letters over a hole or past the edge are left out.
 
+**Resize or turn a text.** Tap it to open it again. **Size** is a percentage of the size it had when you put it on, and the two **90°** buttons turn it left or right.
+
 **Edit text that came with a model.** Tap the letters: the menu shows **Edit text** with the words and the font. Or tap them with the Text tool, or tap them twice. The bar opens with the same words, font, size, place and depth. In files from Bambu Studio, OrcaSlicer and PrusaSlicer the words and the font name are read from the file; everywhere else the letters are compared with all fonts here and with those you added. If tapping does not work, choose **Draw a box**, turn on **Remove old letters first** and drag a box around the words. Pressing Done without a change leaves the model as it was.
 
 **Limits.** It needs a flat surface under the letters. If the font is not in the library you get the closest one and a note; add the original font file for an exact match. Fine, joined-up scripts and unusual lettering may be read with a wrong letter or not at all; then type the words and pick the font.

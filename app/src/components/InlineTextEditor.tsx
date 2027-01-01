@@ -4,10 +4,10 @@
  * It opens with everything selected, so the first key replaces the old words. The viewport moves
  * it along with the text (texttool.ts, drawn()); this file only knows what to show.
  */
-import { AlignCenter, AlignLeft, AlignRight, Check, ChevronDown, CornerDownLeft, Crosshair, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Check, ChevronDown, CornerDownLeft, Crosshair, Minus, Plus, RotateCcw, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hooks } from '../app/slicer';
-import { set, useApp } from '../app/store';
+import { get, set, useApp } from '../app/store';
 import { badgeOf, fontOf, previewFont } from '../fonts/fontRegistry';
 import { TextMode } from '../geometry/textBuilder';
 import { useTextSelection } from '../hooks/useTextSelection';
@@ -48,6 +48,9 @@ function Bar({ phone }: { phone: boolean }) {
     if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     if ((e.key === 'Backspace' || e.key === 'Delete') && !c.text) { e.preventDefault(); if (!e.repeat) remove(); }
   };
+  const full = c.full ?? c.size, percent = (v: number): void => { const t = get().text?.c; if (t) change({ size: Math.max(0.5, Math.min(1000, ((t.full ?? t.size) * v) / 100)) }); };
+  const step = (by: number): void => { const a = document.activeElement; if (a instanceof HTMLInputElement) a.blur(); const t = get().text!.c, now = (t.size / (t.full ?? t.size)) * 100; percent(Math.max(10, Math.min(1000, by > 0 ? Math.floor(now / 10 + 1.001) * 10 : Math.ceil(now / 10 - 1.001) * 10))); };
+  const quarter = (by: number): void => { const a = get().text!.c.turn + by; change({ turn: a > 180 ? a - 360 : a <= -180 ? a + 360 : a }); };
   const newline = (): void => { const t = input.current!, a = t.selectionStart, b = t.selectionEnd; change({ text: `${c.text.slice(0, a)}\n${c.text.slice(b)}` }); t.focus(); requestAnimationFrame(() => t.setSelectionRange(a + 1, a + 1)); };
   return (
     <div ref={box} role="dialog" aria-label="Edit text" data-text-bar style={{ opacity: 0 }}
@@ -65,6 +68,14 @@ function Bar({ phone }: { phone: boolean }) {
         <button type="button" aria-expanded={fonts} aria-label={`Font: ${font.name}`} onClick={() => { setFonts(!fonts); setMore(false); }} className={cx('field flex min-w-0 items-center gap-1.5 px-2.5', phone ? 'flex-1' : 'w-[164px]', fonts && '!border-cyan')}><span className="flex-1 truncate text-left">{font.name}</span><ChevronDown size={14} className="shrink-0 text-faint" /></button>
         <Segmented value={c.mode} onChange={(mode) => change({ mode })} options={MODES} className={cx('[&_button]:px-2', phone ? 'order-last w-full [&_button]:px-1' : 'flex-1')} />
         {phone && <More on={more} flip={() => { setMore(!more); setFonts(false); }} />}
+      </div>
+      <div className="flex items-center gap-1.5 px-2 pb-2 [&_button]:grid [&_button]:h-[30px] [&_button]:place-items-center [&_button]:rounded-md [&_button]:bg-raise pointer-coarse:[&_button]:h-10">
+        <label htmlFor="t-pct" className="text-dim">Size</label>
+        <button type="button" aria-label="Smaller" title="10 % smaller" onClick={() => step(-1)} className="w-8 shrink-0 pointer-coarse:w-10"><Minus size={16} /></button>
+        <span className={cx('min-w-0', phone ? 'flex-1' : 'w-[82px]')} onFocus={() => setKeys(true)} onBlur={() => setKeys(false)}><NumberField id="t-pct" label="Size in percent" value={(c.size / full) * 100} min={10} max={1000} step={5} digits={0} unit="%" soon onChange={percent} /></span>
+        <button type="button" aria-label="Larger" title="10 % larger" onClick={() => step(1)} className="w-8 shrink-0 pointer-coarse:w-10"><Plus size={16} /></button>
+        {!phone && <span className="flex-1" />}
+        {([[90, RotateCcw, 'left'], [-90, RotateCw, 'right']] as const).map(([a, I, to]) => <button key={to} type="button" aria-label={`Turn 90° ${to}`} title={`Turn 90° to the ${to}`} onClick={() => quarter(a)} className="shrink-0 px-2"><span className="flex items-center gap-1"><I size={16} />90°</span></button>)}
       </div>
       {!small && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 pb-2">
         <span className="flex items-center gap-1.5"><label htmlFor="t-size" className="text-dim">Height</label><NumberField id="t-size" className="w-[82px]" value={c.size} min={1} max={300} step={0.5} digits={2} unit="mm" onChange={(size) => change({ size })} /></span>

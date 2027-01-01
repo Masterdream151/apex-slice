@@ -7,7 +7,7 @@ import { forget } from './topology';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-export interface Geo {
+export interface Geo { soft?: boolean;
   id: string;
   /** centred on the object's bounding box; 9 floats per triangle */
   positions: Float32Array;
@@ -20,20 +20,38 @@ let serial = 0;
 const visit = Math.floor(Math.random() * 36 ** 5).toString(36); // keeps ids apart from those of a plate restored from an earlier visit
 export const uid = (p: string): string => `${p}${visit}-${(++serial).toString(36)}`;
 
-export function register(positions: Float32Array, id = uid('g')): string {
+/** `soft`: shade bends of less than 35° as one smooth surface (letters laid over a curve). */
+export function register(positions: Float32Array, id = uid('g'), soft = false): string {
   const geometry = new THREE.BufferGeometry() as Geo['geometry'];
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
+  if (soft) soften(geometry); else geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   let volume = 0;
   const p = positions;
   for (let i = 0; i < p.length; i += 9) volume += (p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) - p[i + 1] * (p[i + 3] * p[i + 8] - p[i + 5] * p[i + 6]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6])) / 6;
-  geos.set(id, { id, positions, geometry, tris: positions.length / 9, volume: Math.abs(volume) });
+  geos.set(id, { id, positions, soft, geometry, tris: positions.length / 9, volume: Math.abs(volume) });
   return id;
 }
 /** Meshes that were only kept for undo have no normals until they are shown again. */
-export function awake(g: Geo): Geo { if (!g.geometry.getAttribute('normal')) g.geometry.computeVertexNormals(); return g; }
+export function awake(g: Geo): Geo { if (!g.geometry.getAttribute('normal')) { if (g.soft) soften(g.geometry); else g.geometry.computeVertexNormals(); } return g; }
+/** Normals averaged over the triangles around a corner, large ones counting more; sharp edges stay sharp. */
+function soften(geometry: THREE.BufferGeometry): void {
+  const P = geometry.getAttribute('position').array, n = P.length / 9, F = new Float32Array(n * 3), N = new Float32Array(P.length), at = new Map<string, number[]>(), keys: string[] = [];
+  for (let t = 0; t < n; t++) {
+    const i = t * 9, a = P[i + 3] - P[i], b = P[i + 4] - P[i + 1], c = P[i + 5] - P[i + 2], d = P[i + 6] - P[i], e = P[i + 7] - P[i + 1], f = P[i + 8] - P[i + 2];
+    F[t * 3] = b * f - c * e; F[t * 3 + 1] = c * d - a * f; F[t * 3 + 2] = a * e - b * d;
+    for (let k = 0; k < 9; k += 3) { const key = `${Math.round(P[i + k] * 1e4)},${Math.round(P[i + k + 1] * 1e4)},${Math.round(P[i + k + 2] * 1e4)}`, l = at.get(key); keys.push(key); if (l) l.push(t); else at.set(key, [t]); }
+  }
+  for (let v = 0; v < n * 3; v++) {
+    const t = Math.floor(v / 3) * 3, x = F[t], y = F[t + 1], z = F[t + 2], l = Math.hypot(x, y, z);
+    let a = 0, b = 0, c = 0;
+    for (const q of at.get(keys[v])!) { const X = F[q * 3], Y = F[q * 3 + 1], Z = F[q * 3 + 2]; if (X * x + Y * y + Z * z >= 0.82 * l * Math.hypot(X, Y, Z)) { a += X; b += Y; c += Z; } }
+    const m = Math.hypot(a, b, c) || 1;
+    N[v * 3] = a / m; N[v * 3 + 1] = b / m; N[v * 3 + 2] = c / m;
+  }
+  geometry.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+}
 /** Search tree for fast picking; `indirect` keeps triangle order intact, which painting relies on. */
 export function tree(g: Geo): MeshBVH {
   awake(g);
