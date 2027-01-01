@@ -2,15 +2,17 @@
 import { lettersAt, live, openText } from '../app/text';
 import { fontOf } from '../fonts/fontRegistry';
 import { hooks } from '../app/slicer';
-import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
+import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
 import { group, join, subtract } from '../app/combine';
+import { clearMarks } from '../app/marks';
+import { OwnSettings, OwnSign } from './Own';
 import { orientSelected } from '../app/orient';
 import { geos } from '../app/geometry';
 import { boxOfPart, movePart, pick, recolor, removePart, rename, scalePart, slotsOf, toggleHidden, trisOf, turnPart } from '../app/parts';
-import { boxOfObject, dropped, get, isOutside, patchFilament, pickedPart, redo, SceneObject, ScenePart, set, shownParts, Tool, transformSelected, undo, useApp } from '../app/store';
+import { boxOfObject, dropped, get, isOutside, patchFilament, patchProcess, pickedPart, redo, SceneObject, ScenePart, set, shownParts, Tool, transformSelected, undo, useApp } from '../app/store';
 import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Select, Swatch, Toggle } from './bits';
 import { TextPanel } from '../components/InlineTextEditor';
 import { DetailPanel, EdgePanel, FacePanel, PlanePanel } from './Model';
@@ -30,7 +32,7 @@ type Entry = [Tool, string, React.ReactNode];
 const TOOLS: Entry[][] = [
   [['move', 'Move (M)', <Move size={18} />], ['rotate', 'Rotate (R)', <Rotate3d size={18} />], ['scale', 'Scale (S)', <Scaling size={18} />], ['flat', 'Lay flat (F)', <FlatIcon />]],
   [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
-  [['paint', 'Paint filaments (P)', <Brush size={18} />]],
+  [['paint', 'Paint filaments or supports (P)', <Brush size={18} />]],
 ];
 
 /** One step back and forward again. In the top bar, so they are there whatever is open. */
@@ -160,7 +162,7 @@ export function ToolPanel({ phone }: { phone?: boolean }) {
   const sel = s.objects.filter((o) => s.selected.includes(o.id));
   const o = sel[0], one = pickedPart(s);
   if (!s.objects.length) return null;
-  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint filaments', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text' }[s.tool];
+  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text' }[s.tool];
   return (
     <div className={cx('card see scroll pointer-events-auto p-3', phone ? 'max-h-full w-full' : 'min-h-0 w-[248px]')}>
       <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
@@ -291,20 +293,23 @@ function ScalePanel({ o }: { o: SceneObject }) {
   );
 }
 
+const MARKS: readonly (readonly [string, React.ReactNode, string])[] = [['1', <><span className="size-3 rounded-sm bg-[#39ff88]" />Add</>, 'Put support under this surface'], ['2', <><span className="size-3 rounded-sm bg-[#ff5a67]" />Block</>, 'Keep automatic support away from this surface'], ['0', <><Eraser size={14} />Erase</>, 'Take the paint off again']];
 function PaintPanel() {
-  const b = useApp((s) => s.brush), fil = useApp((s) => s.filaments);
+  const b = useApp((s) => s.brush), fil = useApp((s) => s.filaments), auto = useApp((s) => s.process.support), sup = b.what === 'support';
   const put = (d: Partial<typeof b>): void => set({ brush: { ...b, ...d } });
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-4 gap-1.5">
+      <Segmented value={b.what} onChange={(what) => put(what === 'support' ? { what, kind: 'brush' } : { what })} options={[['color', 'Filaments'], ['support', 'Supports']]} />
+      {sup ? <Segmented value={String(b.mark)} onChange={(v) => put({ mark: Number(v) as 0 | 1 | 2 })} options={MARKS} className="[&_button]:px-1" /> : <div className="grid grid-cols-4 gap-1.5">
         {fil.map((f, i) => <button key={i} type="button" aria-pressed={b.slot === i} title={f.name} onClick={() => put({ slot: i })} className={cx('flex h-9 items-center justify-center gap-1 rounded-md border pointer-coarse:h-11', b.slot === i ? 'border-cyan bg-raise' : 'border-line hover:border-line2')}><Swatch color={f.color} />T{i}</button>)}
-      </div>
+      </div>}
       <Segmented value={b.kind} onChange={(v) => put({ kind: v })} options={[['fill', <><PaintBucket size={14} />Fill</>], ['brush', <><Brush size={14} />Brush</>]]} />
       {b.kind === 'fill'
         ? <Line label="Stop at edges over" id="ba"><NumberField id="ba" className="w-20" value={b.angle} min={1} max={180} step={5} digits={0} unit="°" onChange={(v) => put({ angle: v })} /></Line>
         : <Line label="Brush radius" id="br"><NumberField id="br" className="w-20" value={b.radius} min={0.2} max={50} step={0.5} unit="mm" onChange={(v) => put({ radius: v })} /></Line>}
-      <p className="text-[13px] leading-snug text-faint">{b.kind === 'fill' ? 'Colors the surface up to the next edge or painted border.' : matchMedia('(pointer: coarse)').matches ? 'Drag over the part to paint.' : 'Drag over the part. The [ and ] keys resize the brush.'} Color goes as deep as the walls.</p>
-      <Button className="w-full" onClick={clearPaint}>Clear paint</Button>
+      {sup && <Line label="Automatic supports too" id="bauto"><Toggle id="bauto" value={auto} onChange={(support) => patchProcess({ support })} /></Line>}
+      {sup ? <p className="text-[13px] leading-snug text-faint">{b.mark === 2 && !auto ? 'Block only matters while automatic supports are on.' : 'Paint undersides. Green gets support, red stays free of it. Yellow surfaces lean far enough to need some. Slice to see the result.'}</p> : <p className="text-[13px] leading-snug text-faint">{b.kind === 'fill' ? 'Colors the surface up to the next edge or painted border.' : matchMedia('(pointer: coarse)').matches ? 'Drag over the part to paint.' : 'Drag over the part. The [ and ] keys resize the brush.'} Color goes as deep as the walls.</p>}
+      <Button className="w-full" onClick={sup ? clearMarks : clearPaint}>{sup ? 'Clear support paint' : 'Clear paint'}</Button>
     </div>
   );
 }
@@ -340,6 +345,7 @@ function ObjectRow({ o, on, bad, several }: { o: SceneObject; on: boolean; bad: 
           ? <button type="button" role="checkbox" aria-checked={on} aria-label={`Select ${o.name} as well`} onClick={add} className="grid size-6 shrink-0 place-items-center pointer-coarse:size-10"><span className={cx('grid size-3.5 place-items-center rounded-[3px] border', on ? 'border-cyan bg-cyan text-coal' : 'border-line2')}>{on && <Check size={11} strokeWidth={3.5} />}</span></button>
           : <Box size={14} className="mx-[5px] shrink-0 text-faint" />}
         <button type="button" aria-pressed={whole} title={many ? 'Select the whole object' : undefined} onClick={(e) => { if (e.shiftKey || e.ctrlKey || e.metaKey) add(); else pick(o.id); }} className="h-8 min-w-0 flex-1 truncate text-left pointer-coarse:h-11">{o.name}</button>
+        <OwnSign own={o.own} />
         {bad && <TriangleAlert size={14} className="shrink-0 text-red" aria-label="Outside the print volume" />}
         {many && <button type="button" aria-label={open ? 'Hide the list of pieces' : 'List the pieces'} aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-6 shrink-0 items-center gap-0.5 px-1 text-[13px] text-faint hover:text-ink pointer-coarse:h-9">{o.parts.length}{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
         {!many && <SlotPick p={o.parts[0]} onPick={(s) => setPartSlot(o.id, null, s)} />}
@@ -354,6 +360,7 @@ function PartRow({ o, p, on }: { o: SceneObject; p: ScenePart; on: boolean }) {
   return (
     <div ref={row} className={cx('flex items-center gap-1 pl-6 pr-1.5', on && 'bg-cyan/15')}>
       <button type="button" aria-pressed={on} onClick={() => pick(o.id, p.id)} className={cx('h-7 min-w-0 flex-1 truncate text-left pointer-coarse:h-11', p.hidden ? 'text-faint line-through' : on ? 'text-ink' : 'text-dim hover:text-ink')}>{p.name}</button>
+      <OwnSign own={p.own} />
       <button type="button" aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={p.hidden ? 'Show and print it' : 'Hide it and leave it out of the print'} onClick={() => toggleHidden(o, p)} className={cx('grid size-6 shrink-0 place-items-center hover:text-ink pointer-coarse:size-10', p.hidden ? 'text-ink' : 'text-faint')}>{p.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</button>
       <SlotPick p={p} onPick={(s) => setPartSlot(o.id, p.id, s)} />
     </div>
@@ -395,6 +402,7 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
       )}
       {!piece && <p className="mb-2 text-[13px] leading-snug text-faint">{o.parts.length} pieces, selected together. Click one to edit only that piece.</p>}
       {!piece && <Line label="Print all in" id="allslot"><Select id="allslot" className="w-[118px]" value={o.parts.every((q) => q.slot === o.parts[0].slot) ? String(o.parts[0].slot) : ''} options={[...(o.parts.every((q) => q.slot === o.parts[0].slot) ? [] : [['', 'Own filaments'] as const]), ...fil.map((f, i) => [String(i), `T${i} ${f.material}`] as const)]} onChange={(v) => { if (v) setPartSlot(o.id, null, Number(v)); }} /></Line>}
+      <OwnSettings key={`own ${(p ?? o).id}`} o={o} p={p} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
         <dt className="text-faint">Size</dt><dd className="text-right">{s.x.toFixed(1)} × {s.y.toFixed(1)} × {s.z.toFixed(1)} mm</dd>
         <dt className="text-faint">Volume</dt><dd className="text-right">{(vol / 1000).toFixed(2)} cm³</dd>

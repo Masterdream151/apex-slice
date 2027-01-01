@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { addObject } from './actions';
 import { basic, Basic, BASICS } from './basics';
 import { bodyOf, busy, NewPart, rebuilt, solid } from './model';
+import { movedSup, scaledSup } from './marks';
 import { dropped, edit, get, SceneObject, set, toast } from './store';
 
 const place = (o: SceneObject): THREE.Matrix4 => new THREE.Matrix4().compose(new THREE.Vector3(...o.pos), new THREE.Quaternion(...o.quat), new THREE.Vector3(1, 1, 1));
@@ -14,7 +15,7 @@ function partsIn(o: SceneObject, home: SceneObject): NewPart[] {
     if (o === home) return { ...b, id: p.id, name: p.name, slot: p.slot };
     const q = new Float32Array(b.positions.length);
     for (let i = 0; i < q.length; i += 3) v.fromArray(b.positions, i).applyMatrix4(m).toArray(q, i);
-    return { positions: q, paint: b.paint, id: p.id, name: o.parts.length > 1 ? `${o.name} ${p.name}` : o.name, slot: p.slot };
+    return { positions: q, paint: b.paint, sup: p.sup && movedSup(scaledSup(p.sup, o.scale), (w) => w.applyMatrix4(m)), own: o.own || p.own ? { ...o.own, ...p.own } : undefined, id: p.id, name: o.parts.length > 1 ? `${o.name} ${p.name}` : o.name, slot: p.slot };
   });
 }
 const chosen = (): SceneObject[] => { const s = get(); return s.selected.map((id) => s.objects.find((o) => o.id === id)).filter((o): o is SceneObject => !!o); };

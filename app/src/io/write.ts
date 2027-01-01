@@ -1,10 +1,11 @@
 /** Mesh export: binary STL, and 3MF with names, filaments and paint. */
 import { strToU8, zipSync } from 'fflate';
 import { buildMesh } from '../engine/mesh';
+import type { Own } from '../engine/regions';
 
-export interface OutPart { name: string; slot: number; positions: Float32Array; paint?: Uint8Array }
+export interface OutPart { name: string; slot: number; positions: Float32Array; paint?: Uint8Array; /** support paint, per triangle */ marks?: Uint8Array; own?: Own }
 /** `matrix` is column-major 4 × 4, rotation and translation only. */
-export interface OutObject { name: string; parts: OutPart[]; matrix: ArrayLike<number> }
+export interface OutObject { name: string; parts: OutPart[]; matrix: ArrayLike<number>; own?: Own }
 
 export function writeSTL(list: OutObject[], name: string): Uint8Array {
   const n = list.reduce((a, o) => a + o.parts.reduce((b, p) => b + p.positions.length / 9, 0), 0), out = new Uint8Array(84 + n * 50), v = new DataView(out.buffer);
@@ -29,6 +30,13 @@ const num = (v: number): string => String(+v.toFixed(5));
 /** Paint code of a whole triangle, as Bambu Studio and OrcaSlicer write it: slot 1 = "4", 2 = "8", 3 = "0C", 4 = "1C" … */
 export const paintCode = (slot: number): string => (slot <= 0 ? '' : slot < 3 ? (slot << 2).toString(16).toUpperCase() : `${(slot - 3).toString(16).toUpperCase()}C`);
 
+const IRON = { off: 'no ironing', all: 'top', last: 'topmost' }, FUZZ = { off: 'none', outside: 'external', all: 'all' };
+/** Settings of one object or part, as slicers of the Bambu/Orca family name them. */
+function ownMeta(o: Own = {}): string {
+  const m: [string, unknown][] = [['sparse_infill_density', o.infillDensity === undefined ? undefined : `${o.infillDensity}%`], ['sparse_infill_pattern', o.infillPattern], ['wall_loops', o.wallCount], ['top_shell_layers', o.topLayers], ['bottom_shell_layers', o.bottomLayers], ['enable_support', o.support === undefined ? undefined : Number(o.support)], ['ironing_type', o.ironing && IRON[o.ironing]], ['fuzzy_skin', o.fuzzy && FUZZ[o.fuzzy]]];
+  return m.filter(([, v]) => v !== undefined).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join('');
+}
+
 /**
  * Core 3MF. Every plate object is an assembly of its parts; filaments are given twice, as display
  * colours for viewers and as extruder numbers for slicers of the Bambu/Orca family.
@@ -42,17 +50,17 @@ export function write3MF(list: OutObject[], colors: string[], extra?: string): U
   for (const o of list) {
     const kids: number[] = [], parts: string[] = [];
     for (const p of o.parts) {
-      const m = buildMesh(p.positions, p.paint), v: string[] = [], t: string[] = [];
+      const m = buildMesh(p.positions, p.paint), marks = p.marks && buildMesh(p.positions, p.marks).paint, v: string[] = [], t: string[] = [];
       for (let i = 0; i < m.verts.length; i += 3) v.push(`<vertex x="${num(m.verts[i])}" y="${num(m.verts[i + 1])}" z="${num(m.verts[i + 2])}"/>`);
-      for (let i = 0; i < m.tris.length; i += 3) { const c = m.paint?.[i / 3] ?? 0; t.push(`<triangle v1="${m.tris[i]}" v2="${m.tris[i + 1]}" v3="${m.tris[i + 2]}"${c ? ` paint_color="${paintCode(slot(c - 1) + 1)}"` : ''}/>`); }
+      for (let i = 0; i < m.tris.length; i += 3) { const c = m.paint?.[i / 3] ?? 0, q = marks?.[i / 3] ?? 0; t.push(`<triangle v1="${m.tris[i]}" v2="${m.tris[i + 1]}" v3="${m.tris[i + 2]}"${c ? ` paint_color="${paintCode(slot(c - 1) + 1)}"` : ''}${q ? ` paint_supports="${paintCode(q)}"` : ''}/>`); }
       kids.push(++id);
       res.push(`<object id="${id}" type="model" name="${esc(p.name)}" pid="1" pindex="${slot(p.slot)}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`);
-      parts.push(`<part id="${id}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${slot(p.slot) + 1}"/></part>`);
+      parts.push(`<part id="${id}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${slot(p.slot) + 1}"/>${ownMeta(p.own)}</part>`);
     }
     res.push(`<object id="${++id}" type="model" name="${esc(o.name)}"><components>${kids.map((k) => `<component objectid="${k}"/>`).join('')}</components></object>`);
     const m = o.matrix;
     items.push(`<item objectid="${id}" transform="${[0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14].map((k) => num(m[k])).join(' ')}" printable="1"/>`);
-    conf.push(`<object id="${id}"><metadata key="name" value="${esc(o.name)}"/><metadata key="extruder" value="${slot(o.parts[0].slot) + 1}"/>${parts.join('')}</object>`);
+    conf.push(`<object id="${id}"><metadata key="name" value="${esc(o.name)}"/><metadata key="extruder" value="${slot(o.parts[0].slot) + 1}"/>${ownMeta(o.own)}${parts.join('')}</object>`);
   }
   const head = '<?xml version="1.0" encoding="UTF-8"?>\n';
   const files: Record<string, Uint8Array> = {

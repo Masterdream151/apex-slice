@@ -7,7 +7,9 @@
 import * as THREE from 'three';
 import { bounds, geos, uid } from './geometry';
 import { bodyOf, commitObject, commitPart, NewPart } from './model';
-import { edit, get, matrixOf, pickedPart, SceneObject, ScenePart, set, toast } from './store';
+import { edit, get, matrixOf, pickedPart, SceneObject, ScenePart, set, State, Sup, toast } from './store';
+import { movedSup, scaledSup } from './marks';
+import { Own, OWN_KEYS } from '../engine/regions';
 import { live, openText, removeText } from './text';
 
 const frame = (o: SceneObject): THREE.Matrix4 => matrixOf({ ...o, scale: [1, 1, 1] });
@@ -31,10 +33,11 @@ function moved(positions: Float32Array, m: THREE.Matrix4): Float32Array {
   }
   return q;
 }
+const supBy = (o: SceneObject, p: ScenePart, l: THREE.Matrix4): Sup | undefined => p.sup && movedSup(scaledSup(p.sup, o.scale), (v) => v.applyMatrix4(l), l.determinant() < 0);
 /** Apply a change given in bed space to one piece only. */
 export function transformPart(o: SceneObject, p: ScenePart, d: THREE.Matrix4): void {
   const w = frame(o), l = w.clone().invert().multiply(d).multiply(w), b = bodyOf(o, p);
-  commitPart(o.id, p.id, { positions: moved(b.positions, l), paint: b.paint });
+  commitPart(o.id, p.id, { positions: moved(b.positions, l), paint: b.paint, sup: supBy(o, p, l) });
 }
 /** The same about the middle of the piece. */
 function aboutMiddle(o: SceneObject, p: ScenePart, m: THREE.Matrix4): void {
@@ -61,6 +64,13 @@ export function rename(o: SceneObject, p: ScenePart | null, name: string): void 
   const n = name.trim().slice(0, 80);
   if (!n || n === (p ?? o).name) return;
   swap(p ? put(o, p, { name: n }) : { ...o, name: n });
+}
+/** Settings an object or a piece starts from, before its own are applied. */
+export const baseOf = (s: Pick<State, 'process'>, o: SceneObject, p: ScenePart | null): Required<Own> => { const all = { ...s.process, ...(p ? o.own : undefined) }; return Object.fromEntries(OWN_KEYS.map((k) => [k, all[k]])) as Required<Own>; };
+/** Give an object or one piece print settings of its own. A value of undefined goes back to what it is based on. */
+export function setOwn(o: SceneObject, p: ScenePart | null, d: Partial<Own>): void {
+  const q = { ...(p ?? o).own, ...d }, own = Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) as Own, n = Object.keys(own).length ? own : undefined;
+  swap(p ? put(o, p, { own: n }) : { ...o, own: n });
 }
 /** Take a piece off the print, or put it back. */
 export function toggleHidden(o: SceneObject, p: ScenePart): void {
@@ -91,7 +101,7 @@ export function clonePart(o: SceneObject, p: ScenePart, n = 1): void {
   const w = frame(o), b = bodyOf(o, p), s = boxOfPart(o, p).getSize(new THREE.Vector3()), made: NewPart[] = [];
   for (let k = 1; k <= n; k++) {
     const l = w.clone().invert().multiply(new THREE.Matrix4().makeTranslation((s.x + 2) * k, 0, 0)).multiply(w);
-    made.push({ positions: moved(b.positions, l), paint: b.paint, id: uid('p'), name: `${p.name} copy${n > 1 ? ` ${k}` : ''}`, slot: p.slot });
+    made.push({ positions: moved(b.positions, l), paint: b.paint, sup: supBy(o, p, l), own: p.own, id: uid('p'), name: `${p.name} copy${n > 1 ? ` ${k}` : ''}`, slot: p.slot });
   }
   commitObject(o.id, [...bodies(o), ...made]);
   set({ part: made[made.length - 1].id! });

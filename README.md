@@ -44,6 +44,7 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Round or bevel edges | Pick one or more edges, set the size. Outer edges are taken off, inner corners are filled. |
 | Lengthen | Set a plane anywhere, at any angle, and pull the two halves apart. The cross-section fills the gap; everything else keeps its size. |
 | Cut | Cut along any plane, with alignment pins if you like. |
+| Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. |
 | Text | Tap a surface and type. Tap any text to change it in its own font, also text that came with a model. 195 fonts plus your own; raised, engraved, cut through or flush. See below. |
 | Hole, shape or logo | Screw holes M2 to M8 (countersunk, cap head, nut trap, heat-set insert), circles, rectangles, slots, hexagons, or the outline of a picture. Raised, cut in, or inlaid in another filament. |
 | ⋯ on the plate panel | Join, cut one object out of another, move as one, split. |
@@ -65,6 +66,19 @@ All of these take exact numbers as well as dragging, and all can be undone.
 **Fonts.** Drop TTF, OTF or WOFF files on the page, or the ZIP from a site such as dafont.com, or press **Add font**. They are kept in your browser, under Yours. WOFF2 cannot be read. The built-in fonts are all under open licenses (OFL or Apache), so prints made with them may be sold; for fonts you add, read the license that came with them. The badge compares the font's thinnest stroke at the chosen height with your nozzle. For text that is cut through, the stencil fonts keep their centers; other fonts get small bridges.
 
 **Saving.** Raised and flush text is a part of its own in a 3MF, with its own filament number, so any slicer can color it. In an STL, raised text is melted into the model.
+
+### Settings for one piece
+
+Pick an object or a piece and open **Print settings** in the panel with its name. Infill, pattern, walls, top and bottom layers, automatic supports, ironing and fuzzy skin can differ from the plate. A piece goes before its object, an object before the plate. They are read from and written to 3MF files, as support paint is. Layer height is the same for everything on the plate.
+
+### Send to printer
+
+After slicing, **Send to printer** hands the file to a printer on your network: Creality (K1, K2, Ender-3 V3 and similar), Klipper with Moonraker, or OctoPrint. The address and key stay in this browser.
+
+- It needs Chrome or Edge on a computer or Android, which ask once for access to your local network. Safari, Firefox and every browser on an iPhone or iPad block websites from doing this; there the window offers to share the file instead.
+- On Creality printers you start the print on the printer's screen.
+- If the printer does not let web pages read its answer, the app says that it could not confirm.
+- OctoPrint needs an API key, and **Allow Cross Origin Resource Sharing** turned on in its settings.
 
 ### Printing extras
 

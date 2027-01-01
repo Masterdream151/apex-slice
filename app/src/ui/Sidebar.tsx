@@ -127,9 +127,10 @@ function PrinterForm({ q, basic }: { q: string; basic: boolean }) {
 function Form<T extends object>({ sections, v, base, put, q, basic }: { sections: Section<T>[]; v: T; base: T; put: (d: Partial<T>) => void; q: string; basic: boolean }) {
   const [shut, setShut] = useState<Record<string, boolean>>({});
   const find = q.trim().toLowerCase();
+  const plate = useApp((x) => x.objects);
   const list = useMemo(() => sections.map((s) => ({
     ...s, fields: s.fields.filter((f) => (find ? `${f.label} ${s.title} ${f.hint ?? ''}`.toLowerCase().includes(find) : (!basic || f.basic) && (!f.show || f.show(v)))),
-  })).filter((s) => s.fields.length), [sections, find, basic, v]);
+  })).filter((s) => s.fields.length), [sections, find, basic, v, plate]);
   if (!list.length) return <p className="p-4 text-dim">No setting matches “{q}”. Try a shorter word.</p>;
   return (
     <>
@@ -179,7 +180,7 @@ function Row<T>({ f, v, base, put }: { f: Field<T>; v: unknown; base: unknown; p
   );
 }
 
-function Control<T>({ f, v, put, id }: { f: Field<T>; v: unknown; put: (x: unknown) => void; id: string }) {
+export function Control<T>({ f, v, put, id }: { f: Field<T>; v: unknown; put: (x: unknown) => void; id: string }) {
   if (typeof v === 'boolean') return <Toggle id={id} label={f.label} value={v} onChange={put} />;
   if (f.options) return <Select id={id} label={f.label} className="w-full" value={String(v)} options={f.options} onChange={put} />;
   if (f.slot) return <SlotSelect id={id} label={f.label} v={Number(v)} put={put} />;

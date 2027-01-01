@@ -25,6 +25,7 @@ import { bareBody, Body, bodyOf, fresh, solid } from './model';
 import { axis, frameFrom, local, point, scaleText } from './textframe';
 import { Bare, book, dropped, get, SceneObject, ScenePart, set, showLive, Snap, TextEdit, toast, typing } from './store';
 import { Topo, topoOf } from './topology';
+import { scaledSup } from './marks';
 
 type Style = Pick<TextConfig, 'fontId' | 'size' | 'depth' | 'bevel' | 'alignment' | 'curveRadius' | 'mode' | 'slot' | 'bridges'>;
 /** The next new text starts out looking like the last one. */
@@ -58,7 +59,7 @@ function plain(o: SceneObject): SceneObject {
   if (o.scale.every((v) => v === 1)) return o;
   return {
     ...o, sample: undefined, scale: [1, 1, 1], texts: o.texts?.map((c) => scaleText(c, o.scale)),
-    parts: o.parts.map((p) => { const b = bodyOf(o, p); return { ...p, geo: register(b.positions), cuts: undefined, bare: p.bare && fresh(p) ? { geo: register(bareBody(o, p, p.bare).positions), paint: p.bare.cuts ? bareBody(o, p, p.bare).paint : p.bare.paint, with: p.paint } : undefined }; }),
+    parts: o.parts.map((p) => { const b = bodyOf(o, p); return { ...p, geo: register(b.positions), cuts: undefined, sup: p.sup && scaledSup(p.sup, o.scale), bare: p.bare && fresh(p) ? { geo: register(bareBody(o, p, p.bare).positions), paint: p.bare.cuts ? bareBody(o, p, p.bare).paint : p.bare.paint, with: p.paint } : undefined }; }),
   };
 }
 const toolOf = async (c: TextConfig, ref: string): Promise<Tool | null> => {

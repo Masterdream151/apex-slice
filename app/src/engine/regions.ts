@@ -26,7 +26,15 @@ export interface PartInput {
   slot: number;
   /** per-triangle override: 0 = part filament, n = slot n-1 */
   paint?: Uint8Array;
+  /** settings of this part that differ from the plate's */
+  own?: Own;
+  /** triangles painted for supports, local space: 1 = put support under it, 2 = keep support away */
+  marks?: Marks;
 }
+export interface Marks { positions: Float32Array; kinds: Uint8Array }
+/** What one object or piece may set for itself. Layer heights are shared by the whole plate. */
+export const OWN_KEYS = ['infillDensity', 'infillPattern', 'wallCount', 'topLayers', 'bottomLayers', 'support', 'ironing', 'fuzzy'] as const;
+export type Own = Partial<Pick<Process, (typeof OWN_KEYS)[number]>>;
 export interface ObjectInput { id: string; name: string; parts: PartInput[] }
 
 /** Vertical layout shared by all objects on the plate. */
@@ -107,11 +115,15 @@ export interface Island {
   /** beads that finish solid pockets too narrow for zig-zag */
   narrow: WallBead[];
 }
-export interface Region { slot: number; area: Paths; islands: Island[] }
+export interface Region { slot: number; /** index into the object's `sets` */ set: number; area: Paths; islands: Island[] }
 export interface ObjLayer { outline: Paths; hash: number; regions: Region[] }
 export interface SlicedObject {
   id: string; name: string;
   layers: ObjLayer[];
+  /** complete settings, one entry for every combination its parts use */
+  sets: Process[];
+  /** surface painted for supports that lies between the middle of the layer below and that of this one */
+  add?: Paths[]; block?: Paths[];
   stats: MeshStats[];
   gapsClosed: number;
 }
@@ -143,12 +155,16 @@ export function sliceObject(obj: ObjectInput, meshes: IndexedMesh[], grid: Layer
   const perSlot: Map<number, Paths>[] = Array.from({ length: n }, () => new Map());
   const zs = grid.mid.slice(0, n);
   let gapsClosed = 0;
-  const wallDepth = U(p.outerWidth) + Math.max(1, p.wallCount - 1) * U(p.lineWidth);
+  const sets: Process[] = [], names: string[] = [];
   obj.parts.forEach((part, k) => {
+    const own = Object.fromEntries(OWN_KEYS.filter((q) => part.own?.[q] !== undefined && part.own[q] !== p[q]).map((q) => [q, part.own![q]])), name = JSON.stringify(own);
+    let set = names.indexOf(name);
+    if (set < 0) { set = names.push(name) - 1; sets.push(names[set] === '{}' ? p : { ...p, ...own }); }
+    const mine = set * 256, wallDepth = U(p.outerWidth) + Math.max(1, sets[set].wallCount - 1) * U(p.lineWidth);
     const mesh = meshes[k];
     const res = sliceMesh(mesh, zs, U(p.resolution));
     gapsClosed += res.gapsClosed;
-    const caps = mesh.paint ? paintedCaps(mesh, grid, p) : null;
+    const caps = mesh.paint ? paintedCaps(mesh, grid, sets[set]) : null;
     for (let i = 0; i < n; i++) {
       const R = res.layers[i].loops;
       if (!R.length) continue;
@@ -169,10 +185,10 @@ export function sliceObject(obj: ObjectInput, meshes: IndexedMesh[], grid: Layer
           const got = opening(inter(union(a), base), U(0.1));
           if (!got.length) continue;
           base = diff(base, got);
-          m.set(slot, m.has(slot) ? union(m.get(slot)!, got) : got);
+          m.set(slot + mine, m.has(slot + mine) ? union(m.get(slot + mine)!, got) : got);
         }
       }
-      if (base.length) m.set(part.slot, m.has(part.slot) ? union(m.get(part.slot)!, base) : base);
+      if (base.length) m.set(part.slot + mine, m.has(part.slot + mine) ? union(m.get(part.slot + mine)!, base) : base);
     }
     onProgress((k + 1) / obj.parts.length);
   });
@@ -197,10 +213,41 @@ export function sliceObject(obj: ObjectInput, meshes: IndexedMesh[], grid: Layer
     }
     layers.push({
       outline, hash: hashPaths(outline),
-      regions: areas.filter((a) => a[1].length).map(([slot, area]) => ({ slot, area, islands: [] })),
+      regions: areas.filter((a) => a[1].length).map(([key, area]) => ({ slot: key & 255, set: key >> 8, area, islands: [] })),
     });
   }
-  return { id: obj.id, name: obj.name, layers, stats: meshes.map((m) => m.stats), gapsClosed };
+  const has = (kind: number): boolean => obj.parts.some((q) => q.marks?.kinds.includes(kind));
+  return { id: obj.id, name: obj.name, layers, sets, stats: meshes.map((m) => m.stats), gapsClosed, add: has(1) ? markedAreas(obj.parts, 1, grid) : undefined, block: has(2) ? markedAreas(obj.parts, 2, grid) : undefined };
+}
+
+/** Painted triangles as seen from above, cut into the bands between the middles of neighbouring layers. */
+function markedAreas(parts: PartInput[], kind: number, grid: LayerGrid): Paths[] {
+  const out: Paths[] = Array.from({ length: grid.count }, () => []), { mid } = grid;
+  for (const q of parts) if (q.marks) {
+    const V = transform(q.marks.positions, q.matrix);
+    for (let t = 0; t < q.marks.kinds.length; t++) {
+      if (q.marks.kinds[t] !== kind) continue;
+      const v = [0, 1, 2].map((k) => [V[t * 9 + k * 3], V[t * 9 + k * 3 + 1], V[t * 9 + k * 3 + 2]]), z0 = Math.min(v[0][2], v[1][2], v[2][2]), z1 = Math.max(v[0][2], v[1][2], v[2][2]);
+      let lo = 1, hi = grid.count;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (mid[m] >= z0 - 1e-6) hi = m; else lo = m + 1; }
+      for (let i = lo; i < grid.count && mid[i - 1] <= z1 + 1e-6; i++) {
+        let poly = v;
+        for (const [plane, sign] of [[mid[i - 1] - 1e-6, 1], [mid[i] + 1e-6, -1]] as const) {
+          const r: number[][] = [];
+          for (let a = 0; a < poly.length; a++) {
+            const A = poly[a], B = poly[(a + 1) % poly.length], da = (A[2] - plane) * sign, db = (B[2] - plane) * sign;
+            if (da >= 0) r.push(A);
+            if (da >= 0 !== db >= 0) { const s = da / (da - db); r.push([A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, plane]); }
+          }
+          poly = r;
+        }
+        if (poly.length < 3) continue;
+        const path = poly.map((r) => ({ x: U(r[0]), y: U(r[1]) }));
+        out[i].push(areaOf([path]) < 0 ? path.reverse() : path);
+      }
+    }
+  }
+  return out.map((a) => (a.length ? union(a) : a));
 }
 
 /**
@@ -250,12 +297,13 @@ function paintedCaps(mesh: IndexedMesh, grid: LayerGrid, p: Process): Map<number
 /* ------------------------------------------------------------------ */
 
 export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProgress: (f: number) => void): void {
-  let last: { hash: number; first: boolean; islands: Island[] }[] = [];
+  const plate = p;
+  let last: { hash: number; set: number; first: boolean; islands: Island[] }[] = [];
   o.layers.forEach((L, i) => {
     const cur: typeof last = [];
     for (const r of L.regions) {
-      const h = hashPaths(r.area), first = i === 0;
-      const hit = last.find((q) => q.hash === h && q.first === first);
+      const h = hashPaths(r.area), first = i === 0, p = o.sets[r.set] ?? plate;
+      const hit = last.find((q) => q.hash === h && q.set === r.set && q.first === first);
       if (hit) {
         // Prismatic stretch: same outline as the layer below, reuse its walls verbatim.
         r.islands = hit.islands.map((s) => ({ ...s, top: [], bottom: [], bridge: [], solid: [], sparse: [], narrow: [] }));
@@ -270,7 +318,7 @@ export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProg
           r.islands.push({ poly, walls, inner: walls.inner, top: [], bottom: [], bridge: [], solid: [], sparse: [], narrow: [] });
         }
       }
-      cur.push({ hash: h, first, islands: r.islands });
+      cur.push({ hash: h, set: r.set, first, islands: r.islands });
     }
     last = cur;
     if ((i & 7) === 0) onProgress(i / o.layers.length);
@@ -342,25 +390,27 @@ export function computeSkins(o: SlicedObject, p: Process, grid: LayerGrid, onPro
     for (let k = dir === 1 ? i + 1 : i - 1; k >= 0 && k < n && (t += grid.height[k]) < thick; k += dir) s++;
     return s;
   }));
-  const topSpan = spans(p.topLayers, 1), botSpan = spans(p.bottomLayers, -1);
+  const plate = p;
   const w = U(p.infillWidth), grow = U(p.skinOverlap);
-  const cover = (pick: (L: ObjLayer) => Paths) => {
-    const out = o.layers.map(pick), h = out.map(hashPaths);
+  const cover = (pick: (L: ObjLayer) => Paths, p: Process) => {
+    const out = o.layers.map(pick), h = out.map(hashPaths), topSpan = spans(p.topLayers, 1), botSpan = spans(p.bottomLayers, -1);
     return {
       above: coverage(out, h, topSpan, 1), below: coverage(out, h, botSpan, -1),
       next: (i: number): Paths => (i + 1 < n ? out[i + 1] : []), prev: (i: number): Paths => (i > 0 ? out[i - 1] : []),
     };
   };
-  const whole = cover((L) => L.outline);
-  const bySlot = new Map<number, ReturnType<typeof cover>>();
+  const made = new Map<string, ReturnType<typeof cover>>();
+  /** Parts with the same number of solid layers share the work. */
+  const wholeOf = (p: Process): ReturnType<typeof cover> => { const k = `${p.topLayers} ${p.bottomLayers}`; let c = made.get(k); if (!c) made.set(k, (c = cover((L) => L.outline, p))); return c; };
+  const bySlot = new Map<string, ReturnType<typeof cover>>();
   if (p.interfaceShells) {
     const slots = new Set(o.layers.flatMap((L) => L.regions.map((r) => r.slot)));
-    if (slots.size > 1) for (const s of slots) bySlot.set(s, cover((L) => L.regions.find((r) => r.slot === s)?.area ?? []));
+    if (slots.size > 1) for (const s of slots) o.sets.forEach((q, k) => bySlot.set(`${s} ${k}`, cover((L) => L.regions.filter((r) => r.slot === s).flatMap((r) => r.area), q)));
   }
   const minSparse = p.minSparseArea * SCALE * SCALE;
   for (let i = 0; i < n; i++) {
     for (const r of o.layers[i].regions) {
-      const c = bySlot.get(r.slot) ?? whole;
+      const p = o.sets[r.set] ?? plate, whole = wholeOf(p), c = bySlot.get(`${r.slot} ${r.set}`) ?? whole;
       for (const s of r.islands) {
         const I = s.inner;
         if (!I.length) continue;
@@ -427,7 +477,7 @@ export function moveObject(o: SlicedObject, dx: number, dy: number): SlicedObjec
   const layers = o.layers.map((L) => ({
     outline: all(L.outline), hash: L.hash,
     regions: L.regions.map((r) => ({
-      slot: r.slot, area: all(r.area),
+      slot: r.slot, set: r.set, area: all(r.area),
       islands: r.islands.map((s) => ({
         poly: { outer: path(s.poly.outer), holes: all(s.poly.holes) },
         walls: { loops: s.walls.loops.map((l) => ({ ...l, pts: path(l.pts) })), beads: s.walls.beads.map(bead), inner: all(s.walls.inner) },
@@ -435,7 +485,7 @@ export function moveObject(o: SlicedObject, dx: number, dy: number): SlicedObjec
       })),
     })),
   }));
-  return { ...o, layers };
+  return { ...o, layers, add: o.add?.map(all), block: o.block?.map(all) };
 }
 
 /** Coarser outlines for support clearance tests, where 50 µm accuracy is plenty. */

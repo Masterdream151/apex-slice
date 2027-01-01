@@ -1,4 +1,7 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Send as Plane, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { marksOf } from '../app/marks';
+import { bodyOf, commitPart } from '../app/model';
+import { openSend, SendDialog } from './Send';
 import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { addSample, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
@@ -29,7 +32,7 @@ function useSize(): { phone: boolean; wide: boolean } {
 
 export function App() {
   const { phone, wide } = useSize();
-  const sidebar = useApp((s) => s.sidebar), mode = useApp((s) => s.mode);
+  const sidebar = useApp((s) => s.sidebar), sending = useApp((s) => s.sending), mode = useApp((s) => s.mode);
   const stage = useRef<Stage | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -65,6 +68,7 @@ export function App() {
           <Overlays phone={phone} stage={stage} open={openAny} />
           <InlineTextEditor phone={phone} />
           {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL or 3MF, several at once is fine</span></p></div>}
+          {sending && <SendDialog />}
           <Toasts phone={phone} />
         </main>
         {sidebar && wide && <div className="w-[348px] shrink-0"><Sidebar /></div>}
@@ -180,6 +184,11 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
 /** Helpers for automated tests, only reachable with #debug in the address. */
 const testing = (v: Stage | null) => ({
   /** open raised text: distance of its corners from the bodies below, along the line of sight and to the nearest point */
+  save3mf: () => exportModel('3mf', 'plate'),
+  /** mm² marked for and against supports */
+  markArea: () => { const a = [0, 0, 0]; for (const o of get().objects) for (const q of o.parts) if (q.sup) { const m = marksOf(q.sup), P = m.positions; m.kinds.forEach((k, t) => { const i = t * 9, u = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]]; a[k] += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; }); } return a.slice(1); },
+  /** a small change of shape, as any modelling tool makes it */
+  reshape: () => { const o = get().objects[0], p = o.parts[0], b = bodyOf(o, p); commitPart(o.id, p.id, { positions: b.positions.slice(), paint: b.paint }); },
   textFit: () => {
     const t = get().text, o = get().objects.find((q) => q.id === t?.obj), own = o?.parts.find((q) => q.text === t?.c.id);
     if (!t || !o || !own) return null;
@@ -279,12 +288,13 @@ function BottomBar({ phone }: { phone: boolean }) {
   );
   const main = !preview || s.stale
     ? <Button tone="orange" disabled={!s.objects.length || !!s.busy} onClick={slice} className="!h-10 !px-5 text-[16px] pointer-coarse:!h-12">{preview ? 'Slice again' : 'Slice plate'}</Button> : null;
+  const send = preview && !s.stale ? <Button onClick={openSend} title="Send it to a printer on your network" className={cx('!h-10 pointer-coarse:!h-12', phone ? '!px-3' : '!px-4 text-[16px]')}><Plane size={17} />{phone ? 'Send' : 'Send to printer'}</Button> : null;
   const save = preview && !s.stale ? <Button tone="cyan" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
   if (preview) return (
     <div className="card pointer-events-auto shrink-0 p-2">
-      <div className="flex items-center gap-2"><Timeline />{!phone && (main ?? save)}</div>
+      <div className="flex items-center gap-2"><Timeline />{!phone && (main ?? <>{send}{save}</>)}</div>
       <div className={cx('flex items-center gap-2 px-2 pt-1', phone && 'pt-2')}><div className="min-w-0 flex-1"><MoveReadout /></div></div>
-      {phone && <div className="mt-2 flex gap-2"><Button className="!h-12 flex-1" onClick={() => switchMode('prepare')}>Back to plate</Button><span className="flex flex-1 [&>button]:w-full">{main ?? save}</span></div>}
+      {phone && <div className="mt-2 flex gap-2"><Button className={cx('!h-12 flex-1', !main && 'whitespace-nowrap !px-2')} onClick={() => switchMode('prepare')}>Back to plate</Button>{!main && send}<span className="flex flex-1 [&>button]:w-full">{main ?? save}</span></div>}
     </div>
   );
   return (
@@ -300,10 +310,11 @@ function BottomBar({ phone }: { phone: boolean }) {
 function Summary() {
   const p = useApp((s) => s.process), f = useApp((s) => s.filaments), objects = useApp((s) => s.objects), stops = useApp((s) => s.events.length);
   const used = [...new Set(objects.flatMap((o) => shownParts(o).map((q) => Math.min(q.slot, f.length - 1))))].sort();
+  const painted = objects.some((o) => o.parts.some((q) => !q.hidden && q.sup?.mark.includes(1))), own = p.vase ? 0 : objects.reduce((a, o) => a + (o.own ? 1 : 0) + o.parts.filter((q) => q.own).length, 0);
   return (
     <button type="button" onClick={() => set({ sidebar: true, tab: 'process' })} className="min-w-0 text-left">
       <span className="block truncate font-medium">{p.adaptive ? `${p.layerMin} to ${p.layerMax}` : p.layerHeight} mm layers, {p.vase ? 'vase mode' : `${p.infillDensity} % ${p.infillPattern}`}</span>
-      <span className="block truncate text-[13px] text-faint">{p.vase ? 1 : p.wallCount} {p.vase || p.wallCount === 1 ? 'wall' : 'walls'}, {p.support && !p.vase ? `${p.supportType} supports` : 'no supports'}{used.length ? `, ${used.map((i) => f[i]?.material).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}` : ''}{stops ? `, ${stops} stop${stops > 1 ? 's' : ''}` : ''}</span>
+      <span className="block truncate text-[13px] text-faint">{p.vase ? 1 : p.wallCount} {p.vase || p.wallCount === 1 ? 'wall' : 'walls'}, {p.support && !p.vase ? `${p.supportType} supports` : painted ? 'painted supports' : 'no supports'}{own ? `, ${own} with own settings` : ''}{used.length ? `, ${used.map((i) => f[i]?.material).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}` : ''}{stops ? `, ${stops} stop${stops > 1 ? 's' : ''}` : ''}</span>
     </button>
   );
 }

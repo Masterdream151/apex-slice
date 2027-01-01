@@ -38,18 +38,26 @@ export function findOverhangs(o: SlicedObject, grid: LayerGrid, p: Process): Pat
   const n = o.layers.length;
   const out: Paths[] = new Array(n);
   out[0] = [];
-  const tan = Math.tan((Math.min(89, Math.max(0, p.supportAngle)) * Math.PI) / 180);
+  const tan = Math.tan((Math.min(89, Math.max(0, p.supportAngle)) * Math.PI) / 180), held = o.sets.map((s) => s.support), some = held.includes(true), all = !held.includes(false);
   for (let i = 1; i < n; i++) {
     const cur = o.layers[i], prev = o.layers[i - 1];
     if (cur.hash === prev.hash || !cur.outline.length) { out[i] = []; continue; }
     const reach = U(grid.height[i] * tan);
-    let over = diff(cur.outline, offset(prev.outline, reach));
+    let over = some ? diff(cur.outline, offset(prev.outline, reach)) : [];
     if (over.length) {
       // Grow the exposed rim back over the tolerated part so strips from successive layers
       // merge into one continuous area instead of a stack of slivers.
       over = opening(over, U(0.02));
       over = inter(offset(over, reach + U(0.15)), cur.outline);
       over = toExPolys(over).filter((e) => areaOf(flat(e)) > 0.3 * SCALE * SCALE && !(p.supportBridgeSkip > 0 && isShortBridge(e, prev.outline, U(p.supportBridgeSkip)))).flatMap(flat);
+    }
+    // Pieces that want no automatic support, and surfaces it is kept away from.
+    if (over.length && !all) over = inter(over, union(cur.regions.filter((r) => held[r.set]).flatMap((r) => r.area)));
+    if (over.length && o.block?.[i].length) over = opening(diff(over, offset(o.block[i], reach + U(0.3))), U(0.15));
+    // Painted surfaces are held up however little they lean.
+    if (o.add?.[i].length) {
+      const want = inter(offset(opening(inter(diff(cur.outline, prev.outline), offset(o.add[i], U(0.1))), 10), U(0.6)), cur.outline);
+      if (want.length) over = union(over, toExPolys(want).filter((e) => areaOf(flat(e)) > 0.3 * SCALE * SCALE).flatMap(flat));
     }
     out[i] = over;
   }

@@ -12,7 +12,8 @@ import { geos, register, uid } from './geometry';
 import { skinOf } from './paint';
 import type { TextConfig } from '../geometry/textBuilder';
 import { moveText, scaleText, seatOf } from './textframe';
-import { Bare, dropped, edit, get, SceneObject, ScenePart, set } from './store';
+import { Bare, dropped, edit, get, SceneObject, ScenePart, set, Sup } from './store';
+import { scaledSup } from './marks';
 
 /* ------------------------------------------------------------------ */
 /* Kernel                                                               */
@@ -42,7 +43,7 @@ export const inTurn = (f: () => Promise<unknown>): void => { line = line.then(f,
 /* ------------------------------------------------------------------ */
 /* Meshes in object space                                               */
 /* ------------------------------------------------------------------ */
-export interface Body { positions: Float32Array; paint?: Uint8Array }
+export interface Body { positions: Float32Array; paint?: Uint8Array; /** marks in the same space; left out = as the part had them */ sup?: Sup }
 const scaled = new WeakMap<Float32Array, { key: string; positions: Float32Array }>();
 /** A part's triangles in millimetres: brush cuts and object scale applied. */
 export function bodyOf(o: SceneObject, p: ScenePart): Body {
@@ -56,7 +57,7 @@ export function bodyOf(o: SceneObject, p: ScenePart): Body {
   return { positions: q, paint: p.paint };
 }
 
-export interface NewPart extends Body { id?: string; name: string; slot: number }
+export interface NewPart extends Body { id?: string; name: string; slot: number; own?: ScenePart['own'] }
 /** Is the text cut into this part still what it was cut from? Paint added later belongs to the finished surface. */
 export const fresh = (p: ScenePart): boolean => !!p.bare && !p.cuts && p.paint === p.bare.with;
 export const bareBody = (o: SceneObject, p: ScenePart, b: Bare): Body => bodyOf(o, { ...p, geo: b.geo, paint: b.paint, cuts: b.cuts });
@@ -91,8 +92,9 @@ export function rebuilt(o: SceneObject, parts: NewPart[], place: Partial<SceneOb
   const made = parts.map((p) => {
     let q = p.positions;
     if (!still) { q = new Float32Array(p.positions.length); for (let i = 0; i < q.length; i += 3) { q[i] = p.positions[i] - m.x; q[i + 1] = p.positions[i + 1] - m.y; q[i + 2] = p.positions[i + 2] - m.z; } }
-    const bare = p.id ? kept.bare.get(p.id) : undefined;
-    return { id: p.id ?? uid('p'), name: p.name, geo: register(q), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: o.parts.find((q) => q.id === p.id)?.hidden, words: o.parts.find((q) => q.id === p.id)?.words, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
+    const bare = p.id ? kept.bare.get(p.id) : undefined, was = o.parts.find((w) => w.id === p.id), by = still ? [0, 0, 0] : [-m.x, -m.y, -m.z];
+    const sup = p.sup ? scaledSup(p.sup, [1, 1, 1], by) : was?.sup && scaledSup(was.sup, o.scale, by);
+    return { id: p.id ?? uid('p'), name: p.name, geo: register(q), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: was?.hidden, words: was?.words, sup, own: p.own ?? was?.own, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
   });
   const base = { ...o, ...place }, shift = still ? new THREE.Vector3() : m.clone().applyQuaternion(new THREE.Quaternion(...base.quat));
   return { ...base, sample: undefined, scale: [1, 1, 1], parts: made, texts: kept.texts.length ? kept.texts.map((c) => moveText(c, [-m.x, -m.y, -m.z])) : undefined, pos: [base.pos[0] + shift.x, base.pos[1] + shift.y, base.pos[2] + shift.z] };

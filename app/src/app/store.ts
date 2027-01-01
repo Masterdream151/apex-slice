@@ -5,6 +5,7 @@ import { FEATURES } from '../engine/features';
 import type { LayerEvent } from '../engine/generate';
 import type { Preview } from '../engine/parse';
 import type { SliceReport } from '../engine/pipeline';
+import type { Own } from '../engine/regions';
 import { Filament, FILAMENTS, mergePrinter, mergeProfile, Printer, PRINTERS, Process, PROCESSES, SLOT_COLORS } from '../engine/settings';
 import type { TextConfig } from '../geometry/textBuilder';
 import { bounds, geos, prune } from './geometry';
@@ -18,6 +19,10 @@ export interface ScenePart {
   paint?: Uint8Array;
   /** edge cuts the brush made to refine the mesh, replayed by paint.ts */
   cuts?: Uint32Array;
+  /** surfaces painted for supports, or against them */
+  sup?: Sup;
+  /** print settings of this piece alone */
+  own?: Own;
   /** left out of the print and the view */
   hidden?: boolean;
   /** text and font the file named for this part */
@@ -27,6 +32,8 @@ export interface ScenePart {
   /** the part before text was cut into it; `with` = the paint it had right after, to notice later changes */
   bare?: Bare;
 }
+/** `mark` per triangle of a skin of its own: 1 = support here, 2 = none here */
+export interface Sup { geo: string; cuts?: Uint32Array; mark: Uint8Array }
 export interface Bare { geo: string; paint?: Uint8Array; cuts?: Uint32Array; with?: Uint8Array }
 export interface SceneObject {
   id: string; name: string; parts: ScenePart[];
@@ -34,6 +41,8 @@ export interface SceneObject {
   quat: [number, number, number, number];
   /** negative components mirror */
   scale: [number, number, number];
+  /** print settings of this object, where they differ from the plate's */
+  own?: Own;
   /** built-in sample this came from, for session restore */
   sample?: string;
   /** texts on this object that can still be edited */
@@ -118,7 +127,10 @@ export interface State {
   snap: boolean; autoDrop: boolean; uniform: boolean;
   showOverhangs: boolean;
   clearance: number;
-  brush: { slot: number; kind: 'fill' | 'brush'; radius: number; angle: number };
+  /** `what`: filament colors or supports; `mark`: 1 = support here, 2 = none here, 0 = erase */
+  brush: { what: 'color' | 'support'; mark: 0 | 1 | 2; slot: number; kind: 'fill' | 'brush'; radius: number; angle: number };
+  /** the Send to printer window is open */
+  sending: boolean;
 
   /** push/pull tool: how to move the face, how curved surfaces are grouped, and the current pick */
   face: { mode: FaceMode; keep: boolean; carry: boolean; bend: number; info: FaceInfo | null };
@@ -180,7 +192,7 @@ export const useApp = create<State>()(() => ({
   ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
   mode: 'prepare', tool: 'move', menu: false, side: 'plate', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
   snap: true, autoDrop: true, uniform: true, showOverhangs: false, clearance: 6,
-  brush: { slot: 1, kind: 'fill', radius: 3, angle: 25 },
+  sending: false, brush: { what: 'color', mark: 1, slot: 1, kind: 'fill', radius: 3, angle: 25 },
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
   edge: { kind: 'round', size: 2, corners: false, info: null },
   plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, count: 2, dia: 5, gap: 0.2 },
@@ -244,7 +256,9 @@ export function isOutside(o: SceneObject, p: Printer): boolean {
 }
 
 /** Every mesh a list of objects needs, shown or not. */
-export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => (p.bare ? [p.geo, p.bare.geo] : [p.geo])));
+export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => [p.geo, ...(p.bare ? [p.bare.geo] : []), ...(p.sup ? [p.sup.geo] : [])]));
+/** Supports are being painted: their marks show, and so do steep surfaces. */
+export const marking = (s: Pick<State, 'mode' | 'tool' | 'brush'>): boolean => s.mode === 'prepare' && s.tool === 'paint' && s.brush.what === 'support';
 /** Set by the text editor: `settle` ends typing and books it as one undo step, `cancel` puts everything back, `finish` waits for the last letter first. */
 export const typing: { /** objects whose meshes are still needed */ hold?: () => SceneObject[]; settle?: () => void; cancel?: () => void; finish?: () => Promise<void> } = {};
 /** Show a step in between without an undo entry; `from` is what undo will return to. */

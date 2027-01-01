@@ -10,8 +10,10 @@ import { layFlat } from '../app/actions';
 import { geos, tree } from '../app/geometry';
 import { inTurn } from '../app/model';
 import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
+import { marksOf, pickMarks, supSkin } from '../app/marks';
+import type { Marks } from '../engine/regions';
 import { hooks } from '../app/slicer';
-import { boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, pickedPart, SceneObject, ScenePart, set, shownParts, State, useApp } from '../app/store';
+import { marking, boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, pickedPart, SceneObject, ScenePart, set, shownParts, State, useApp } from '../app/store';
 import { boxOfPart, transformPart } from '../app/parts';
 import { buildBed, buildNozzle, disposeTree } from './bed';
 import { DetailTool } from './detailtool';
@@ -240,7 +242,7 @@ export class Stage implements View {
   private sync(s: State, p: State | null): void {
     const ch = (k: keyof State): boolean => !p || s[k] !== p[k];
     if (ch('printer') && (!p || s.printer.bedX !== p.printer.bedX || s.printer.bedY !== p.printer.bedY || s.printer.bedZ !== p.printer.bedZ)) { this.syncBed(s); if (p) this.home(); }
-    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || (s.showOverhangs && ch('process'))) this.syncModels(s);
+    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || marking(s) !== marking(p!) || ((s.showOverhangs || marking(s)) && ch('process'))) this.syncModels(s);
     if (ch('selected') || ch('part') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
     if (ch('tool')) this.syncBrackets(s);
     if (p && this.tool) this.tool.sync(s, p);
@@ -281,6 +283,7 @@ export class Stage implements View {
         m.visible = !q.hidden;
         this.outline(m, one?.p.id === q.id && s.mode === 'prepare');
         this.paintPart(m, q, s);
+        this.showMarks(m, q, marking(s) && !q.hidden && q.sup ? marksOf(q.sup) : null);
         const mat = m.material, painted = !!q.paint;
         mat.vertexColors = painted;
         const base = bad ? '#ff5a67' : painted ? '#ffffff' : s.filaments[Math.min(q.slot, s.filaments.length - 1)]?.color ?? '#cccccc';
@@ -288,7 +291,8 @@ export class Stage implements View {
         mat.emissive.set(s.mode !== 'prepare' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
         const ghost = s.mode === 'preview';
         mat.transparent = ghost; mat.opacity = ghost ? 0.12 : 1; mat.depthWrite = !ghost;
-        mat.userData.over.value = s.showOverhangs && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
+        mat.userData.over.value = (s.showOverhangs || marking(s)) && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
+        mat.userData.soft.value = marking(s) ? 1 : 0;
         m.castShadow = !ghost;
         mat.needsUpdate = mat.userData.was !== `${painted}${ghost}`; mat.userData.was = `${painted}${ghost}`;
       }
@@ -297,20 +301,20 @@ export class Stage implements View {
     // Shadows draw everything twice. On a phone, heavy models go without.
     const heavy = phoneLike && s.objects.reduce((a, o) => a + o.parts.reduce((b, q) => b + (geos.get(q.geo)?.tris ?? 0), 0), 0) > 5e5;
     if (this.key.castShadow === heavy && this.renderer.shadowMap.enabled) this.key.castShadow = !heavy;
-    if (!this.stroke) pruneSkins(s.objects.flatMap((o) => o.parts));
+    if (!this.stroke) pruneSkins(s.objects.flatMap((o) => o.parts.flatMap((q) => (q.sup ? [q, q.sup] : [q]))));
     this.syncBrackets(s);
   }
   private makePart(q: ScenePart): PartMesh {
     const g = geos.get(q.geo)!;
     tree(g);
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.58, metalness: 0.04, flatShading: false });
-    const over = { value: 2 };
-    mat.userData.over = over;
+    const over = { value: 2 }, soft = { value: 0 };
+    mat.userData.over = over; mat.userData.soft = soft;
     // Overhang view: tint faces that lean further out than the support threshold.
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uOver = over;
+      sh.uniforms.uOver = over; sh.uniforms.uSoft = soft;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vDown;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDown = -normalize(mat3(modelMatrix) * objectNormal * sign(determinant(mat3(modelMatrix)))).z;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDown;\nuniform float uOver;').replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDown;\nuniform float uOver;\nuniform float uSoft;').replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = uSoft > 0.5 ? vec3(1.0, 0.62, 0.05) : mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));');
     };
     const m = new THREE.Mesh(g.geometry, mat) as PartMesh;
     m.userData.geo = q.geo; m.receiveShadow = true; m.matrixAutoUpdate = false;
@@ -318,7 +322,7 @@ export class Stage implements View {
   }
   /** Bright edges around the one piece that is picked, so that it stands out whatever its color. */
   private outline(m: PartMesh, on: boolean): void {
-    const old = m.children[0] as THREE.LineSegments | undefined;
+    const old = m.children.find((c) => (c as THREE.LineSegments).isLineSegments) as THREE.LineSegments | undefined;
     if (!!old === on) return;
     if (old) { m.remove(old); old.geometry.dispose(); (old.material as THREE.Material).dispose(); return; }
     const g = geos.get(m.userData.geo as string)!;
@@ -327,7 +331,22 @@ export class Stage implements View {
     l.raycast = () => undefined;
     m.add(l);
   }
-  private freePart(m: PartMesh): void { this.outline(m, false); m.material.dispose(); this.freeOwn(m); }
+  /** Support paint lies over the part like a film: green holds, red keeps free. */
+  private showMarks(m: PartMesh, q: ScenePart, l: Marks | null): void {
+    const old = m.userData.marks as THREE.Mesh | undefined;
+    if (!l?.kinds.length) { if (old) { m.remove(old); old.geometry.dispose(); (old.material as THREE.Material).dispose(); m.userData.marks = undefined; m.userData.marksOf = null; } return; }
+    if (old && m.userData.marksOf === l) return;
+    const g = new THREE.BufferGeometry(), c = new Uint8Array(l.kinds.length * 9);
+    l.kinds.forEach((k, t) => { for (let v = t * 9; v < t * 9 + 9; v += 3) { c[v] = k === 1 ? 10 : 255; c[v + 1] = k === 1 ? 200 : 32; c[v + 2] = k === 1 ? 70 : 60; } });
+    g.setAttribute('position', new THREE.BufferAttribute(l.positions, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3, true)); g.computeVertexNormals();
+    if (old) { old.geometry.dispose(); old.geometry = g; } else {
+      const f = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      f.raycast = () => undefined; f.userData.part = q.id;
+      m.add(f); m.userData.marks = f;
+    }
+    m.userData.marksOf = l;
+  }
+  private freePart(m: PartMesh): void { this.showMarks(m, null as never, null); this.outline(m, false); m.material.dispose(); this.freeOwn(m); }
   /** Dispose a private geometry without touching the position buffers it shares with others. */
   private freeOwn(m: PartMesh): void { if (!m.userData.own) return; m.geometry.deleteAttribute('position'); m.geometry.deleteAttribute('normal'); m.geometry.dispose(); m.userData.own = false; m.userData.paint = undefined; }
 
@@ -531,7 +550,7 @@ export class Stage implements View {
     this.dragging = false; this.orbit.enabled = true;
     this.sync(get(), null);
   }
-  private stroke: { object: string; part: ScenePart; mesh: PartMesh; skin: Skin; paint: Uint8Array; x: number; y: number } | null = null;
+  private stroke: { object: string; part: ScenePart; mesh: PartMesh; skin: Skin; paint: Uint8Array; x: number; y: number; /** marks for supports instead of colors */ sup: boolean } | null = null;
 
   private aim(x: number, y: number): void {
     const r = this.canvas.getBoundingClientRect();
@@ -711,9 +730,9 @@ export class Stage implements View {
   private beginStroke(hit: THREE.Intersection, e: PointerEvent): void {
     const s = get(), obj = s.objects.find((o) => o.id === hit.object.userData.object), part = obj?.parts.find((q) => q.id === hit.object.userData.part);
     if (!obj || !part) return;
-    const skin = s.brush.kind === 'brush' ? skinOf(part).fork() : skinOf(part), paint = new Uint8Array(skin.capacity);
-    if (part.paint) paint.set(part.paint);
-    this.stroke = { object: obj.id, part, mesh: hit.object as PartMesh, skin, paint, x: e.clientX, y: e.clientY };
+    const sup = marking(s), on = sup ? supSkin(part) : null, skin = on ? on.skin : s.brush.kind === 'brush' ? skinOf(part).fork() : skinOf(part), paint = on ? on.mark : new Uint8Array(skin.capacity);
+    if (part.paint && !on) paint.set(part.paint);
+    this.stroke = { object: obj.id, part, mesh: hit.object as PartMesh, skin, paint, x: e.clientX, y: e.clientY, sup };
     this.addStroke([hit]);
     this.showStroke();
   }
@@ -732,7 +751,7 @@ export class Stage implements View {
     const st = this.stroke!, { brush } = get(), on = hits.filter((h) => h.object === st.mesh && h.faceIndex != null);
     if (!on.length) return;
     const inv = st.mesh.matrixWorld.clone().invert(), at = on.map((h) => h.point.clone().applyMatrix4(inv));
-    const v = brush.slot === st.part.slot ? 0 : brush.slot + 1; // the part's own filament erases
+    const v = st.sup ? brush.mark : brush.slot === st.part.slot ? 0 : brush.slot + 1; // the part's own filament erases
     if (brush.kind === 'fill') st.skin.fill(on[0].faceIndex!, at[0], brush.angle, v, st.paint);
     else st.paint = st.skin.dab(at, brush.radius, new THREE.Vector3().setFromMatrixScale(st.mesh.matrixWorld), this.ray.ray.direction.clone().transformDirection(inv), v, st.paint);
   }
@@ -740,6 +759,7 @@ export class Stage implements View {
   private showStroke(): void {
     const st = this.stroke!, mat = st.mesh.material;
     if (!st.skin.touched.length) return;
+    if (st.sup) { st.skin.touched.length = 0; this.showMarks(st.mesh, st.part, pickMarks(st.skin.soup(), st.paint)); this.invalidate(); return; }
     this.paintPart(st.mesh, st.part, get(), st);
     mat.vertexColors = true; mat.color.set('#ffffff'); mat.needsUpdate = mat.userData.was !== 'truefalse'; mat.userData.was = 'truefalse';
     this.invalidate();
@@ -748,6 +768,11 @@ export class Stage implements View {
     const st = this.stroke, s = get();
     this.stroke = null;
     if (!st) return;
+    if (st.sup) {
+      const mark = st.paint.slice(0, st.skin.n), sup = mark.some((x) => x) ? { geo: st.part.geo, cuts: keepSkin(st.skin), mark } : undefined;
+      edit(s.objects.map((o) => (o.id !== st.object ? o : { ...o, parts: o.parts.map((q) => (q.id === st.part.id ? { ...q, sup } : q)) })));
+      return;
+    }
     const any = st.paint.some((x) => x), paint = any ? st.paint.slice(0, st.skin.n) : undefined;
     const cuts = !any ? undefined : st.skin.cuts.length === (st.part.cuts?.length ?? 0) ? st.part.cuts : keepSkin(st.skin);
     edit(s.objects.map((o) => (o.id !== st.object ? o : { ...o, sample: undefined, parts: o.parts.map((q) => (q.id === st.part.id ? { ...q, paint, cuts } : q)) })));

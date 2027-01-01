@@ -6,7 +6,11 @@
  */
 import { unzipSync, strFromU8 } from 'fflate';
 import { Entry, entriesOf, ModelScan, unpack } from './meshscan';
+import type { Own } from '../engine/regions';
 import { ImportedObject, ImportedPart, Words } from './types';
+
+/** Patterns of other slicers, and the nearest one here. */
+const PATTERNS: Record<string, Own['infillPattern']> = { gyroid: 'gyroid', tpmsd: 'gyroid', tpmsfk: 'gyroid', grid: 'grid', triangles: 'grid', stars: 'grid', 'tri-hexagon': 'grid', honeycomb: 'honeycomb', '3dhoneycomb': 'honeycomb', '2dhoneycomb': 'honeycomb', cubic: 'cubic', adaptivecubic: 'cubic', supportcubic: 'cubic', quartercubic: 'cubic', crosshatch: 'cubic', rectilinear: 'rectilinear', alignedrectilinear: 'rectilinear', 'aligned-rectilinear': 'rectilinear', zigzag: 'rectilinear', 'zig-zag': 'rectilinear', line: 'rectilinear', lightning: 'gyroid' };
 
 type M = number[]; // 4×3, row-vector convention: p' = p·M
 const ID: M = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
@@ -17,7 +21,7 @@ const mul = (a: M, b: M): M => {
 };
 const matrix = (s: string | null): M => { const m = s?.trim().split(/\s+/).map(Number); return m?.length === 12 && m.every(Number.isFinite) ? m : ID; };
 
-interface Mesh3 { name: string; v: Float32Array; t: Uint32Array; paint?: Uint8Array; colors?: (string | null)[]; color?: string | null }
+interface Mesh3 { name: string; v: Float32Array; t: Uint32Array; paint?: Uint8Array; marks?: Uint8Array; colors?: (string | null)[]; color?: string | null }
 interface Obj3 { name: string; mesh?: Mesh3; comps: { path: string; id: string; m: M }[]; color?: string | null }
 
 const kids = (e: Element, tag: string): Element[] => Array.from(e.children).filter((c) => c.localName === tag);
@@ -78,8 +82,10 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
           const paint = new Uint8Array(raw.codes ? n : 0), colors: (string | null)[] = raw.props ? new Array(n).fill(null) : [];
           let painted = false, coloured = false;
           raw.codes?.forEach((code, i) => { const s = code ? stateOf(code) : 0; if (s > 0) { paint[i] = s; painted = true; } });
+          let marks: Uint8Array | undefined;
+          raw.marks?.forEach((code, i) => { const s = code ? stateOf(code) : 0; if (s === 1 || s === 2) (marks ??= new Uint8Array(n))[i] = s; });
           raw.props?.forEach(([tp, p1], i) => { const c = palettes.get(tp ?? pid ?? '')?.[p1]; if (c) { colors[i] = c; coloured = true; } });
-          rec2.mesh = { name: rec2.name, v, t, paint: painted ? paint : undefined, colors: coloured ? colors : undefined, color: own };
+          rec2.mesh = { name: rec2.name, v, t, paint: painted ? paint : undefined, marks, colors: coloured ? colors : undefined, color: own };
         }
         for (const c of kids(o, 'components')) for (const q of kids(c, 'component')) rec2.comps.push({ path: attr(q, 'path') ?? key, id: q.getAttribute('objectid')!, m: matrix(q.getAttribute('transform')) });
         rec.objs.set(id, rec2);
@@ -91,9 +97,22 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
 
   // ---- slicer metadata ----------------------------------------------------
   const names = new Map<string, string>(), objTool = new Map<string, number>(), partTool = new Map<string, number>(), partName = new Map<string, string>();
-  const volumes = new Map<string, { a: number; b: number; tool: number; name: string; words?: Words }[]>();
+  const volumes = new Map<string, { a: number; b: number; tool: number; name: string; words?: Words; own?: Own }[]>();
   const meta = (e: Element, key: string): string | null => { for (const m of kids(e, 'metadata')) if (m.getAttribute('key') === key) return m.getAttribute('value') ?? m.textContent; return null; };
-  const partWords = new Map<string, Words>();
+  const partWords = new Map<string, Words>(), objOwn = new Map<string, Own>(), partOwn = new Map<string, Own>();
+  /** Settings given to one object or part, in the names of either family of slicers. */
+  const ownOf = (e: Element): Own | undefined => {
+    const v = (...n: string[]): string | null => { for (const k of n) { const q = meta(e, k); if (q !== null && q !== '') return q; } return null; }, own: Own = {}, num = (s: string | null, max: number): number | undefined => { const q = parseFloat(s ?? ''); return Number.isFinite(q) && q >= 0 ? Math.min(max, q) : undefined; };
+    own.infillDensity = num(v('sparse_infill_density', 'fill_density'), 100);
+    own.wallCount = num(v('wall_loops', 'perimeters'), 50); own.topLayers = num(v('top_shell_layers', 'top_solid_layers'), 100); own.bottomLayers = num(v('bottom_shell_layers', 'bottom_solid_layers'), 100);
+    const p = v('sparse_infill_pattern', 'fill_pattern'), s = v('enable_support', 'support_material'), i = v('ironing_type', 'ironing'), f = v('fuzzy_skin');
+    if (p) own.infillPattern = PATTERNS[p];
+    if (s) own.support = s === '1' || s === 'true';
+    if (i) own.ironing = i === 'topmost' ? 'last' : i === '0' || i === 'no ironing' ? 'off' : 'all';
+    if (f) own.fuzzy = f === 'none' ? 'off' : f === 'external' ? 'outside' : 'all';
+    const set = Object.entries(own).filter(([, q]) => q !== undefined);
+    return set.length ? Object.fromEntries(set) : undefined;
+  };
   /** Bambu Studio writes <text_info>, OrcaSlicer and PrusaSlicer <slic3rpe:text>. */
   const wordsOf = (e: Element): Words | undefined => {
     for (const q of [...kids(e, 'text_info'), ...kids(e, 'text')]) {
@@ -106,7 +125,11 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
     const id = o.getAttribute('id')!, n = meta(o, 'name'), t = meta(o, 'extruder');
     if (n) names.set(id, n);
     if (t) objTool.set(id, +t);
+    const mine = ownOf(o);
+    if (mine) objOwn.set(id, mine);
     for (const p of kids(o, 'part')) {
+      const own = ownOf(p);
+      if (own) partOwn.set(id + '/' + p.getAttribute('id'), own);
       const k = id + '/' + p.getAttribute('id'), pt = meta(p, 'extruder'), pn = meta(p, 'name');
       if (pt) partTool.set(k, +pt);
       if (pn) partName.set(k, pn);
@@ -121,7 +144,9 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
     const id = o.getAttribute('id')!, n = meta(o, 'name'), t = meta(o, 'extruder');
     if (n) names.set(id, n);
     if (t) objTool.set(id, +t);
-    volumes.set(id, kids(o, 'volume').map((v) => ({ a: +v.getAttribute('firstid')!, b: +v.getAttribute('lastid')!, tool: +(meta(v, 'extruder') ?? 0), name: meta(v, 'name') ?? '', words: wordsOf(v) })));
+    const mine = ownOf(o);
+    if (mine) objOwn.set(id, mine);
+    volumes.set(id, kids(o, 'volume').map((v) => ({ a: +v.getAttribute('firstid')!, b: +v.getAttribute('lastid')!, tool: +(meta(v, 'extruder') ?? 0), name: meta(v, 'name') ?? '', words: wordsOf(v), own: ownOf(v) })));
   }
 
   // Colours from plain CAD exports are mapped to slots in order of appearance.
@@ -148,7 +173,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
       const pn = partName.get(it.id + '/' + id) || o.name || label;
       const vol = volumes.get(it.id);
       if (vol && vol.length > 1 && depth === 0) {
-        for (const v of vol) parts.push({ name: v.name || pn, positions: pos.slice(v.a * 9, (v.b + 1) * 9), slot: Math.max(0, (v.tool || base || 1) - 1), paint: o.mesh.paint?.slice(v.a, v.b + 1), words: v.words });
+        for (const v of vol) parts.push({ name: v.name || pn, positions: pos.slice(v.a * 9, (v.b + 1) * 9), slot: Math.max(0, (v.tool || base || 1) - 1), paint: o.mesh.paint?.slice(v.a, v.b + 1), marks: o.mesh.marks?.slice(v.a, v.b + 1), own: v.own, words: v.words });
         return;
       }
       let paint = o.mesh.paint, slot = base ? base - 1 : undefined;
@@ -159,10 +184,10 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
         if (set.size === 1) slot = slotOf([...set][0]);
         else { paint = Uint8Array.from(o.mesh.colors, (c) => slotOf(c ?? o.mesh!.color ?? '#cccccc') + 1); slot = paint[0] - 1; }
       } else if (slot === undefined && o.mesh.color) slot = slotOf(o.mesh.color);
-      parts.push({ name: pn, positions: pos, slot: slot === undefined ? undefined : Math.min(slot, slots - 1), paint, words: partWords.get(it.id + '/' + id) });
+      parts.push({ name: pn, positions: pos, slot: slot === undefined ? undefined : Math.min(slot, slots - 1), paint, marks: o.mesh.marks, own: partOwn.get(it.id + '/' + id), words: partWords.get(it.id + '/' + id) });
     };
     walk(it.path, it.id, it.m, 0);
-    if (parts.length) out.push({ name: label, parts });
+    if (parts.length) out.push({ name: label, parts, own: objOwn.get(it.id) });
   }
   if (!out.length) throw new Error('This 3MF contains no printable meshes. If it was saved after slicing, export the project itself instead.');
   // Bambu, Orca and Creality keep one colour per filament, PrusaSlicer one per extruder.

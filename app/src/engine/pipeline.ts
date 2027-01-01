@@ -42,6 +42,8 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   };
 
   // Clones differ only by an XY shift, so each distinct shape is computed once and copied.
+  const plate = job.objects;
+  if (P.vase) job = { ...job, objects: plate.map((o) => ({ ...o, parts: o.parts.map((q) => ({ ...q, own: undefined, marks: undefined })) })) };
   const src = job.objects.map((o, i) => job.objects.findIndex((q, j) => j <= i && sameShape(q, o)));
   const uniq = job.objects.filter((_, i) => src[i] === i);
 
@@ -76,7 +78,8 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
 
   const s5 = stage('Growing supports', 'supports');
   let supports: SupportLayer[][] = objs.map(() => []);
-  if (P.support) {
+  const wanted = objs.some((o) => o.sets.some((s) => s.support) || o.add?.some((a) => a.length));
+  if (wanted) {
     const all: Paths[] = Array.from({ length: grid.count }, (_, i) => {
       const ls = objs.map((o) => o.layers[i].outline).filter((l) => l.length);
       return ls.length > 1 ? coarse(union(ls.flat())) : ls.length ? coarse(ls[0]) : [];
@@ -108,7 +111,7 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   if (flipped) warnings.push(`${flipped} inside-out triangles were turned around.`);
   for (const o of objs) {
     const z = o.layers.findIndex((l) => l.outline.length);
-    if (z > 0 && !P.support) warnings.push(`${o.name} starts ${(grid.top[z] - grid.height[z]).toFixed(1)} mm above the bed with nothing under it. Drop it to the bed or turn supports on.`);
+    if (z > 0 && !wanted) warnings.push(`${o.name} starts ${(grid.top[z] - grid.height[z]).toFixed(1)} mm above the bed with nothing under it. Drop it to the bed or turn supports on.`);
   }
   if (gen.broken) warnings.push(`Vase mode needs one closed outline per layer. ${gen.broken} layers have several and are printed with ordinary single walls.`);
   warnings.push(...overlaps(objs));
@@ -116,7 +119,7 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   if (top > M.bedZ) warnings.push(`Print is ${top.toFixed(1)} mm tall but the printer only reaches ${M.bedZ} mm.`);
   const b = preview.stats.bounds;
   if (b[0] < -0.01 || b[1] < -0.01 || b[3] > M.bedX + 0.01 || b[4] > M.bedY + 0.01) warnings.push('Some toolpaths leave the print bed. Move the parts, or shrink the skirt or brim.');
-  if (P.support && !supports.some((s) => s.some((l) => l.base.length || l.iface.length))) warnings.push('Supports are on, but no overhang exceeds the threshold angle.');
+  if (wanted && !supports.some((s) => s.some((l) => l.base.length || l.iface.length))) warnings.push(P.support ? 'Supports are on, but no overhang exceeds the threshold angle.' : 'No support was needed: the painted surfaces do not hang over anything.');
   return {
     gcode, preview,
     report: { layers: grid.count, warnings, meshes: job.objects.flatMap((o, i) => o.parts.map((p, j) => ({ name: p.name, stats: objs[i].stats[j] }))), tower: gen.tower, ms },
@@ -146,7 +149,7 @@ function sameShape(a: ObjectInput, b: ObjectInput): boolean {
   const dx = b.parts[0].matrix[12] - a.parts[0].matrix[12], dy = b.parts[0].matrix[13] - a.parts[0].matrix[13];
   return a.parts.every((p, i) => {
     const q = b.parts[i];
-    return p.positions === q.positions && p.slot === q.slot && p.paint === q.paint &&
+    return p.positions === q.positions && p.slot === q.slot && p.paint === q.paint && p.marks === q.marks && JSON.stringify(p.own ?? {}) === JSON.stringify(q.own ?? {}) &&
       p.matrix.every((v, k) => Math.abs(v + (k === 12 ? dx : k === 13 ? dy : 0) - q.matrix[k]) < 1e-9);
   });
 }

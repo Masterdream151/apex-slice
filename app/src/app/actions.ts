@@ -12,12 +12,14 @@ import { arrange } from './arrange';
 import { centre, footprint, geos, register, shells, uid } from './geometry';
 import type { TextConfig } from '../geometry/textBuilder';
 import { bodyOf, busy, solid } from './model';
+import { onto } from './marks';
+import { keepSkin, skinOf } from './paint';
 import { clonePart, current, mirrorPart, removePart } from './parts';
 import { axis, moveText, scaleText } from './textframe';
 import { savedText, saveFile } from './save';
 import { hooks, openGcode } from './slicer';
 import { twin } from './text';
-import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, persistable, restore, SceneObject, set, toast, transformSelected, typing } from './store';
+import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing } from './store';
 
 /** Turn an imported mesh into a plate object, centred on the bed and resting at Z = 0. */
 export function addObject(src: ImportedObject, opts: { sample?: string; select?: boolean } = {}): SceneObject {
@@ -27,7 +29,8 @@ export function addObject(src: ImportedObject, opts: { sample?: string; select?:
   const drop = get().autoDrop;
   let o: SceneObject = {
     id: uid('o'), name: src.name, sample: opts.sample,
-    parts: src.parts.map((p) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: Math.min(p.slot ?? 0, slots - 1), paint: p.paint, words: p.words })),
+    own: src.own,
+    parts: src.parts.map((p) => { const geo = register(p.positions); return { id: uid('p'), name: p.name, geo, slot: Math.min(p.slot ?? 0, slots - 1), paint: p.paint, sup: p.marks && { geo, mark: p.marks }, own: p.own, words: p.words }; }),
     pos: [printer.bedX / 2, printer.bedY / 2, drop || opts.sample ? size.z / 2 : mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1],
   };
   if (drop) o = dropped(o);
@@ -138,7 +141,7 @@ function openProject(plan: string, buf: ArrayBuffer, name: string): void {
   if (saved) { const { myPrinters: _a, myFilaments: _b, myProcesses: _c, ...rest } = restore(saved); set({ ...rest, stale: true }); }
   const list = parse3MF(buf, name, Math.max(1, get().printer.slots)).map((src, k): SceneObject => {
     const { mid } = centre(src);
-    return unpackTexts({ id: uid('o'), name: src.name, parts: src.parts.map((p, i) => ({ id: uid('p'), name: p.name, geo: register(p.positions), slot: p.slot ?? 0, paint: p.paint, hidden: (Array.isArray(hidden) && Array.isArray(hidden[k]) && hidden[k].includes(i)) || undefined })), pos: [mid.x, mid.y, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
+    return unpackTexts({ id: uid('o'), name: src.name, own: src.own, parts: src.parts.map((p, i) => { const geo = register(p.positions); return { id: uid('p'), name: p.name, geo, slot: p.slot ?? 0, paint: p.paint, sup: p.marks && { geo, mark: p.marks }, own: p.own, hidden: (Array.isArray(hidden) && Array.isArray(hidden[k]) && hidden[k].includes(i)) || undefined }; }), pos: [mid.x, mid.y, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
   });
   edit(list, []);
   set({ mode: 'prepare', tool: 'move' });
@@ -174,7 +177,14 @@ function unpackTexts(o: SceneObject, list: unknown, mid: THREE.Vector3): SceneOb
   }
   return texts.length ? { ...o, parts, texts } : o;
 }
-const outgoing = (list: SceneObject[]): OutObject[] => list.map((o) => ({ name: o.name, matrix: matrixOf({ ...o, scale: [1, 1, 1] }).elements, parts: o.parts.map((p) => ({ name: p.name, slot: p.slot, ...bodyOf(o, p) })) }));
+const outgoing = (list: SceneObject[], marks = false): OutObject[] => list.map((o) => ({ name: o.name, own: o.own, matrix: matrixOf({ ...o, scale: [1, 1, 1] }).elements, parts: o.parts.map((p) => ({ name: p.name, slot: p.slot, own: p.own, ...(marks && p.sup ? marked(o, p, p.sup) : bodyOf(o, p)) })) }));
+/** A part's mesh, refined where filament paint or support paint ends, with both per triangle. */
+function marked(o: SceneObject, p: ScenePart, s: Sup): { positions: Float32Array; paint?: Uint8Array; marks: Uint8Array } {
+  const skin = skinOf(p).fork(), paint = new Uint8Array(skin.capacity);
+  if (p.paint) paint.set(p.paint);
+  const [m, c] = onto(s, skin, [paint]), b = bodyOf(o, { ...p, cuts: keepSkin(skin) });
+  return { positions: b.positions, paint: p.paint && c.slice(0, skin.n), marks: m.slice(0, skin.n) };
+}
 /** Save shapes: chosen objects or the whole plate as STL, or everything with filaments and settings as 3MF. */
 export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate'): Promise<void> {
   await typing.finish?.();
@@ -185,7 +195,7 @@ export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate
   const name = safeName(list.length > 1 ? `${list[0].name} +${list.length - 1}` : list[0].name);
   const data = await busy('Preparing the file', async () => {
     await new Promise((r) => setTimeout(r, 30)); // let the interface show it
-    if (kind === '3mf') return write3MF(outgoing(list), s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
+    if (kind === '3mf') return write3MF(outgoing(list, true), s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
     const out = await Promise.all(outgoing(list).map((o, i) => fused(o, list[i])));
     // Around the origin and standing on Z = 0, as other programs expect.
     const b = new THREE.Box3(), c = new THREE.Vector3();
@@ -269,14 +279,14 @@ export function splitSelected(into: 'parts' | 'objects'): void {
     if (!s.selected.includes(o.id)) { out.push(o); continue; }
     const pieces = o.parts.flatMap((p) => { const g = shells(geos.get(p.geo)!.positions); return g.length > 64 ? [{ p, pos: geos.get(p.geo)!.positions }] : g.map((pos) => ({ p, pos })); });
     if (pieces.length <= o.parts.length && !(into === 'objects' && pieces.length > 1)) { out.push(o); continue; }
-    made += pieces.length; painted ||= o.parts.some((p) => p.paint);
-    if (into === 'parts') out.push({ ...o, sample: undefined, texts: undefined, parts: pieces.map(({ p, pos }, i) => ({ id: uid('p'), name: `${p.name} ${i + 1}`, geo: register(pos), slot: p.slot })) });
+    made += pieces.length; painted ||= o.parts.some((p) => p.paint || p.sup);
+    if (into === 'parts') out.push({ ...o, sample: undefined, texts: undefined, parts: pieces.map(({ p, pos }, i) => ({ id: uid('p'), name: `${p.name} ${i + 1}`, geo: register(pos), slot: p.slot, own: p.own })) });
     else for (const [i, { p, pos }] of pieces.entries()) {
       // Re-centre each piece on itself but leave it where it was.
       const src: ImportedObject = { name: `${o.name} ${i + 1}`, parts: [{ name: p.name, positions: pos }] };
       const { mid } = centre(src);
       const w = mid.applyMatrix4(matrixOf(o));
-      out.push(dropped({ id: uid('o'), name: src.name, parts: [{ id: uid('p'), name: p.name, geo: register(src.parts[0].positions), slot: p.slot }], pos: [w.x, w.y, w.z], quat: o.quat, scale: o.scale }));
+      out.push(dropped({ id: uid('o'), name: src.name, parts: [{ id: uid('p'), name: p.name, geo: register(src.parts[0].positions), slot: p.slot }], own: o.own || p.own ? { ...o.own, ...p.own } : undefined, pos: [w.x, w.y, w.z], quat: o.quat, scale: o.scale }));
     }
   }
   if (!made) { toast('This object is a single shell; there is nothing to split.', 'info'); return; }

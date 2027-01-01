@@ -131,7 +131,7 @@ interface Style { feat: Feat; speed: number; accel: number; flow: number; slow: 
 export function generate(inp: GenInput): GenOutput { return new GcodeWriter(inp).run(); }
 
 class GcodeWriter {
-  private readonly P: Process; private readonly M: Printer; private readonly F: Filament[];
+  private P: Process; private readonly M: Printer; private readonly F: Filament[];
   private readonly n: number;
   private buf = new LayerBuf();
 
@@ -369,7 +369,9 @@ class GcodeWriter {
     if (P.objectLabels) this.text(this.M.flavor === 'klipper' ? `EXCLUDE_OBJECT_START NAME=${name}` : `; printing object ${name}`);
     if (baseHere) this.support(s, i);
     if (ifaceHere) this.iface(s, i);
+    const plate = this.P;
     for (const r of regions) {
+      this.P = o.sets[r.set] ?? plate; // a piece may have walls and filling of its own
       const todo = r.islands.slice();
       while (todo.length) {
         let bi = 0, bd = Infinity;
@@ -381,6 +383,7 @@ class GcodeWriter {
         this.island(todo.splice(bi, 1)[0], k, i, comb(k));
       }
     }
+    this.P = plate;
     if (P.objectLabels) this.text(this.M.flavor === 'klipper' ? `EXCLUDE_OBJECT_END NAME=${name}` : `; stop printing object ${name}`);
   }
 

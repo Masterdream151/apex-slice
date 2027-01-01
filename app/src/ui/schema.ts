@@ -1,5 +1,9 @@
 /** Describes every editable setting once; the sidebar, search and reset buttons are generated from it. */
+import { get } from '../app/store';
 import type { Filament, Printer, Process } from '../engine/settings';
+
+/** Some piece wants supports although the plate does not: their settings matter then, too. */
+const needed = (): boolean => get().objects.some((o) => o.own?.support || o.parts.some((p) => p.own?.support || p.sup?.mark.includes(1)));
 
 export interface Field<T> {
   key: keyof T & string;
@@ -17,8 +21,8 @@ export interface Field<T> {
 }
 export interface Section<T> { id: string; title: string; fields: Field<T>[] }
 
-const sup = (p: Process): boolean => p.support;
-const tree = (p: Process): boolean => p.support && p.supportType === 'tree';
+const sup = (p: Process): boolean => p.support || needed();
+const tree = (p: Process): boolean => sup(p) && p.supportType === 'tree';
 
 export const PROCESS_SECTIONS: Section<Process>[] = [
   {
@@ -80,7 +84,7 @@ export const PROCESS_SECTIONS: Section<Process>[] = [
   },
   {
     id: 'support', title: 'Supports', fields: [
-      { key: 'support', label: 'Generate supports', basic: true },
+      { key: 'support', label: 'Generate supports', basic: true, hint: 'Puts support wherever a surface leans too far. To choose the spots yourself, use Paint, Supports: that works with this on or off.' },
       { key: 'supportType', label: 'Type', basic: true, show: sup, options: [['tree', 'Tree (organic)'], ['grid', 'Normal (grid)']], hint: 'Trees touch less of the model and use less filament. Grid is sturdier under large flat areas.' },
       { key: 'supportAngle', label: 'Overhang threshold', unit: '°', min: 5, max: 89, step: 5, digits: 0, basic: true, show: sup, hint: 'Measured from vertical. Surfaces leaning further out than this get support.' },
       { key: 'supportPlateOnly', label: 'On build plate only', show: sup, hint: 'Never lets support stand on the model.' },
@@ -88,8 +92,8 @@ export const PROCESS_SECTIONS: Section<Process>[] = [
       { key: 'supportBottomGap', label: 'Bottom gap (Z)', unit: 'mm', min: 0, max: 2, step: 0.05, show: sup, hint: 'Air where support stands on the model.' },
       { key: 'supportXY', label: 'Side gap (XY)', unit: 'mm', min: 0, max: 5, step: 0.05, show: sup },
       { key: 'supportInterfaceLayers', label: 'Interface layers', min: 0, max: 20, step: 1, digits: 0, show: sup, hint: 'Dense layers right under the overhang for a cleaner underside.' },
-      { key: 'supportInterfaceDensity', label: 'Interface density', unit: '%', min: 10, max: 100, step: 5, digits: 0, show: (p) => p.support && p.supportInterfaceLayers > 0 },
-      { key: 'supportInterfaceTool', label: 'Interface filament', slot: true, show: (p) => p.support && p.supportInterfaceLayers > 0, hint: 'Print only the contact layers in another material, for example PETG on PLA, so they snap off cleanly.' },
+      { key: 'supportInterfaceDensity', label: 'Interface density', unit: '%', min: 10, max: 100, step: 5, digits: 0, show: (p) => sup(p) && p.supportInterfaceLayers > 0 },
+      { key: 'supportInterfaceTool', label: 'Interface filament', slot: true, show: (p) => sup(p) && p.supportInterfaceLayers > 0, hint: 'Print only the contact layers in another material, for example PETG on PLA, so they snap off cleanly.' },
       { key: 'supportTool', label: 'Support filament', slot: true, show: sup },
       { key: 'supportDensity', label: 'Support density', unit: '%', min: 0, max: 100, step: 5, digits: 0, show: sup },
       { key: 'supportWidth', label: 'Line width', unit: 'mm', min: 0.1, max: 2, step: 0.01, show: sup },

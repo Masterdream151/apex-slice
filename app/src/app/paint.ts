@@ -154,6 +154,29 @@ export class Skin {
     return paint;
   }
 
+  /**
+   * Take over values from somewhere else: `near` says whether a box touches anything, `at` what is at
+   * a point. Triangles that are part one thing and part another are refined. `lists[0]` receives the
+   * values; the others only follow the cuts. Returns the lists, longer if it was necessary.
+   */
+  adopt(near: (b: THREE.Box3) => boolean, at: (x: number, y: number, z: number) => number, lists: Uint8Array[]): Uint8Array[] {
+    const todo = Array.from({ length: this.n }, (_, i) => i), b = new THREE.Box3(), most = this.n + 200000;
+    while (todo.length) {
+      const t = todo.pop()!, o = t * 9, p = this.pos;
+      b.makeEmpty(); for (let k = 0; k < 9; k += 3) { b.min.set(Math.min(b.min.x, p[o + k]), Math.min(b.min.y, p[o + k + 1]), Math.min(b.min.z, p[o + k + 2])); b.max.set(Math.max(b.max.x, p[o + k]), Math.max(b.max.y, p[o + k + 1]), Math.max(b.max.z, p[o + k + 2])); }
+      if (!near(b.expandByScalar(0.005))) { lists[0][t] = 0; continue; }
+      const c = [0, 1, 2].map((k) => (p[o + k] + p[o + 3 + k] + p[o + 6 + k]) / 3), mid = at(c[0], c[1], c[2]), [l] = this.longest(t);
+      let same = true;
+      for (const w of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5]]) { const q = [0, 1, 2].map((k) => (p[o + k] * w[0] + p[o + 3 + k] * w[1] + p[o + 6 + k] * w[2]) * 0.94 + c[k] * 0.06); if (at(q[0], q[1], q[2]) !== mid) { same = false; break; } }
+      if ((same && (mid || l < 1)) || l < 0.25 || this.n > most) { lists[0][t] = mid; continue; }
+      this.split(t, (a, a2) => {
+        lists.forEach((q, i) => { if (q.length < this.n) { const g = new Uint8Array(this.capacity); g.set(q); lists[i] = g; } lists[i][a2] = lists[i][a]; });
+        todo.push(a, a2);
+      });
+    }
+    return lists;
+  }
+
   /** The refined triangle at a point of an original one. */
   leafAt(base: number, at: THREE.Vector3): number {
     let start = base, best = Infinity;
