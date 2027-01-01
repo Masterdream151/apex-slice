@@ -69,5 +69,14 @@ const trim = (P: Float32Array, at: V3, kind: Trim, s: number, corners = false): 
   const inlay = run({ op: 'inlay', base: { positions: box }, tools: [prism([circle(12)], 19, 20)] }); check('inlay fills its pocket exactly', inlay.length === 2 && near(size(inlay[0]) + size(inlay[1]), 18000, 0.05));
   const grey = new Uint8Array(90 * 90).map((_, i) => 255 * Math.max(0, Math.min(1, 30.5 - Math.hypot((i % 90) - 45, Math.floor(i / 90) - 45)))), t = extruded({ loops: trace(grey, 90, 90) }, 0, 1); check('traced disc', closed(t) && near(size(t), Math.PI * 900, 12));
 }
+// Hollow.
+{
+  const H = (positions: Float32Array, wall: number, drain?: import('../src/engine/hollow').Drain) => solve(M, { op: 'hollow', bodies: [{ positions }], wall, up: [0, 0, 1], drain }), a = H(box, 2);
+  check('hollow box', closed(a.parts[0].positions) && near(size(a.parts[0].positions), 18000 - 26 * 26 * 16, 120) && a.hollow!.spaces === 1 && a.hollow!.closed === 1);
+  const b = H(box, 2, { dia: 4, shape: 'round', count: 1 }); check('with a drain hole in the middle of the floor', closed(b.parts[0].positions) && b.hollow!.closed === 0 && Math.hypot(b.hollow!.holes[0].at[0], b.hollow!.holes[0].at[1]) < 0.5 && near(size(a.parts[0].positions) - size(b.parts[0].positions), Math.PI * 8, 1.2));
+  const c = H(box, 2, { dia: 5, shape: 'hex', count: 1, at: [{ p: [15, 0, 9], n: [1, 0, 0] }, { p: [14.5, 14.5, 20], n: [0, 0, 1] }] }); check('a placed hole, and one that leads nowhere', closed(c.parts[0].positions) && c.hollow!.holes.length === 1 && c.hollow!.missed === 1 && near(size(a.parts[0].positions) - size(c.parts[0].positions), 2 * 25 * Math.sqrt(3) / 2, 1.2));
+  let said = ''; try { H(box, 12); } catch (e) { said = (e as Error).message; } check('walls too thick are refused', /no room/.test(said));
+  const two = solve(M, { op: 'hollow', bodies: [{ positions: box, paint: new Uint8Array(12).fill(2) }, { positions: new Float32Array(box).map((v, i) => (i % 3 ? v : v + 30)) }], wall: 2, up: [0, 0, 1] }); check('two pieces as one: no wall between them, paint kept', two.hollow!.spaces === 1 && two.parts.every((q) => closed(q.positions)) && near(two.parts.reduce((v, q) => v + size(q.positions), 0), 36000 - 56 * 26 * 16, 200) && !!two.parts[0].paint?.includes(2));
+}
 console.log(failed ? `\n${failed} checks failed` : '\nAll modelling checks passed\n');
 process.exit(failed ? 1 : 0);

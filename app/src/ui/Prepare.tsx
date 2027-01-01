@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
 import { group, join, subtract } from '../app/combine';
 import { clearMarks } from '../app/marks';
+import { HollowEntry, HollowIcon, HollowPanel } from './HollowPanel';
 import { OwnSettings, OwnSign } from './Own';
 import { orientSelected } from '../app/orient';
 import { geos } from '../app/geometry';
@@ -31,7 +32,7 @@ type Entry = [Tool, string, React.ReactNode];
 /** Where it stands, what shape it has, what colour it is. */
 const TOOLS: Entry[][] = [
   [['move', 'Move (M)', <Move size={18} />], ['rotate', 'Rotate (R)', <Rotate3d size={18} />], ['scale', 'Scale (S)', <Scaling size={18} />], ['flat', 'Lay flat (F)', <FlatIcon />]],
-  [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
+  [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['hollow', 'Hollow out (H)', <HollowIcon />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
   [['paint', 'Paint filaments or supports (P)', <Brush size={18} />]],
 ];
 
@@ -162,11 +163,11 @@ export function ToolPanel({ phone }: { phone?: boolean }) {
   const sel = s.objects.filter((o) => s.selected.includes(o.id));
   const o = sel[0], one = pickedPart(s);
   if (!s.objects.length) return null;
-  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text' }[s.tool];
+  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text', hollow: 'Hollow out' }[s.tool];
   return (
     <div className={cx('card see scroll pointer-events-auto p-3', phone ? 'max-h-full w-full' : 'min-h-0 w-[248px]')}>
       <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
-      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
+      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : s.tool === 'hollow' ? <HollowPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
         : one && s.tool === 'move' ? <PartMove {...one} /> : one && s.tool === 'rotate' ? <PartTurn {...one} /> : one && s.tool === 'scale' ? <PartScale {...one} />
         : s.tool === 'move' ? <MovePanel o={o} many={sel.length > 1} />
           : s.tool === 'rotate' ? <RotatePanel o={o} />
@@ -402,6 +403,7 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
       )}
       {!piece && <p className="mb-2 text-[13px] leading-snug text-faint">{o.parts.length} pieces, selected together. Click one to edit only that piece.</p>}
       {!piece && <Line label="Print all in" id="allslot"><Select id="allslot" className="w-[118px]" value={o.parts.every((q) => q.slot === o.parts[0].slot) ? String(o.parts[0].slot) : ''} options={[...(o.parts.every((q) => q.slot === o.parts[0].slot) ? [] : [['', 'Own filaments'] as const]), ...fil.map((f, i) => [String(i), `T${i} ${f.material}`] as const)]} onChange={(v) => { if (v) setPartSlot(o.id, null, Number(v)); }} /></Line>}
+      <HollowEntry o={o} p={p} />
       <OwnSettings key={`own ${(p ?? o).id}`} o={o} p={p} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
         <dt className="text-faint">Size</dt><dd className="text-right">{s.x.toFixed(1)} × {s.y.toFixed(1)} × {s.z.toFixed(1)} mm</dd>

@@ -46,6 +46,7 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Cut | Cut along any plane, with alignment pins if you like. |
 | Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. |
 | Text | Tap a surface and type. Tap any text to change it in its own font, also text that came with a model. 195 fonts plus your own; raised, engraved, cut through or flush. See below. |
+| Hollow out | The whole model or one piece, with walls of the thickness you choose. Drain holes at the lowest spot or where you tap: number, size, round, hexagonal or square, with plugs that fit. Walls and holes can be changed later, or the part made solid again. |
 | Hole, shape or logo | Screw holes M2 to M8 (countersunk, cap head, nut trap, heat-set insert), circles, rectangles, slots, hexagons, or the outline of a picture. Raised, cut in, or inlaid in another filament. |
 | ⋯ on the plate panel | Join, cut one object out of another, move as one, split. |
 
@@ -67,6 +68,14 @@ All of these take exact numbers as well as dragging, and all can be undone.
 
 **Saving.** Raised and flush text is a part of its own in a 3MF, with its own filament number, so any slicer can color it. In an STL, raised text is melted into the model.
 
+### Hollow parts
+
+Click a model, then **Hollow out**. The outside stays exactly as it was. While the tool is open you can see through hollow parts.
+
+- **No supports inside** keeps automatic supports out, since nobody could remove them. The ceiling of the hollow is then printed as a bridge, which works up to a few centimeters; for wide flat ceilings, a low infill in a solid part is the safer choice.
+- Separate hollows each get their own holes. The app says so if one has none, or if a hole you placed leads nowhere.
+- After the shape or the paint of a hollow part was changed, its walls can no longer be changed; **Back** still works.
+
 ### Settings for one piece
 
 Pick an object or a piece and open **Print settings** in the panel with its name. Infill, pattern, walls, top and bottom layers, automatic supports, ironing and fuzzy skin can differ from the plate. A piece goes before its object, an object before the plate. They are read from and written to 3MF files, as support paint is. Layer height is the same for everything on the plate.
@@ -87,7 +96,7 @@ Adaptive layer heights, vase mode, ironing and fuzzy skin are in the Print tab. 
 | Key | Action | Key | Action |
 |---|---|---|---|
 | M R S F P | Move, rotate, scale, lay flat, paint | ↑ ↓ | Layer up, down (Shift: 10) |
-| E B L C T X | Push/pull, edges, lengthen, cut, hole or shape, text | Esc | Leave the tool |
+| E B L C H T X | Push/pull, edges, lengthen, cut, hollow, hole or shape, text | Esc | Leave the tool |
 | Ctrl D | Clone | ← → | Move back, forward (Shift: 10) |
 | A | Arrange the plate | Space | Play the print |
 | Del | Delete | Tab | Switch Prepare / Preview |

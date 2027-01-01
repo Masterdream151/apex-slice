@@ -6,6 +6,7 @@
  * files first, and carries filament paint through every operation.
  */
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
+import { cavities, Drain, drill, HollowInfo } from './hollow';
 import { buildMesh } from './mesh';
 
 export type V3 = [number, number, number];
@@ -21,8 +22,10 @@ export type SolidJob =
   /** cut in two along normal·p = offset; the first result lies on the side the normal points to */
   | { op: 'slice'; base: Soup; normal: V3; offset: number; pins?: Pins }
   /** pull the two sides of the plane apart by `by` mm and fill the gap (negative: take a slab out) */
-  | { op: 'stretch'; base: Soup; normal: V3; offset: number; by: number };
-export interface SolidResult { parts: Soup[]; /** centres of alignment pins, for the loose pins */ pins?: { at: V3; radius: number; length: number }[]; repaired: number }
+  | { op: 'stretch'; base: Soup; normal: V3; offset: number; by: number }
+  /** take the inside out of a group of bodies as if they were one; `keep` bodies count as solid but are left alone. `up` points away from the bed. */
+  | { op: 'hollow'; bodies: (Soup & { keep?: boolean })[]; wall: number; up: V3; drain?: Drain };
+export interface SolidResult { parts: Soup[]; /** centres of alignment pins, for the loose pins */ pins?: { at: V3; radius: number; length: number }[]; repaired: number; /** hollow: what came out, and which triangles of each part are new */ hollow?: HollowInfo; inner?: Uint8Array[] }
 
 const isPrism = (t: Tool): t is Prism => 'loops' in t;
 
@@ -86,6 +89,23 @@ export function solve(M: ManifoldToplevel, job: SolidJob): SolidResult {
   const join = (list: Manifold[]): Manifold => (list.length === 1 ? list[0] : keep(M.Manifold.union(list)));
 
   try {
+    if (job.op === 'hollow') {
+      const all = job.bodies.map((b) => body(b)), whole = join(all), spaces = cavities(M, whole, job.wall, keep);
+      if (!spaces.length) throw new Error(`There is no room inside for walls of ${job.wall} mm. Use thinner walls or make the model larger.`);
+      const d = job.drain ? drill(M, whole, spaces, job.drain, job.up, keep) : { tools: [], holes: [], opened: new Set<number>(), missed: 0 };
+      const mark = colour.length, cut = join([...spaces, ...d.tools].map((m) => { const g = m.getMesh64(), at = colour.length; for (let i = 0; i < g.numTri; i++) colour.push(0); return keep(new M.Manifold(new M.Mesh64({ numProp: 3, vertProperties: g.numProp === 3 ? g.vertProperties : Float64Array.from({ length: g.numVert * 3 }, (_, i) => g.vertProperties[Math.floor(i / 3) * g.numProp + (i % 3)]), triVerts: g.triVerts, faceID: Uint32Array.from({ length: g.numTri }, (_, i) => at + i) }))); }));
+      const inner: Uint8Array[] = [];
+      let after = 0;
+      const parts = all.map((b, k): Soup => {
+        if (job.bodies[k].keep) { inner.push(new Uint8Array(0)); return { positions: job.bodies[k].positions, paint: job.bodies[k].paint }; }
+        const r = keep(b.subtract(cut)), g = r.getMesh(), n = g.numTri, v = g.vertProperties, np = g.numProp, positions = new Float32Array(n * 9), paint = new Uint8Array(n), isNew = new Uint8Array(n);
+        after += r.volume();
+        for (let t = 0; t < n; t++) { const id = g.faceID[t]; if (id >= mark) isNew[t] = 1; else paint[t] = colour[id] ?? 0; for (let q = 0; q < 3; q++) { const i = g.triVerts[t * 3 + q] * np; positions[t * 9 + q * 3] = v[i]; positions[t * 9 + q * 3 + 1] = v[i + 1]; positions[t * 9 + q * 3 + 2] = v[i + 2]; } }
+        inner.push(isNew);
+        return { positions, paint: paint.some((x) => x) ? paint : undefined };
+      });
+      return { parts, repaired, inner, hollow: { spaces: spaces.length, closed: spaces.length - d.opened.size, holes: d.holes, missed: d.missed, before: all.reduce((a, b, k) => a + (job.bodies[k].keep ? 0 : b.volume()), 0), after } };
+    }
     const base = body(job.base);
     if (job.op === 'join' || job.op === 'cut' || job.op === 'inlay' || job.op === 'keep') {
       const t = join(job.tools.map(tool));

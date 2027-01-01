@@ -23,6 +23,8 @@ export interface ScenePart {
   sup?: Sup;
   /** print settings of this piece alone */
   own?: Own;
+  /** a hollow part as it was before, to change the walls or to make it solid again */
+  full?: Full;
   /** left out of the print and the view */
   hidden?: boolean;
   /** text and font the file named for this part */
@@ -34,6 +36,15 @@ export interface ScenePart {
 }
 /** `mark` per triangle of a skin of its own: 1 = support here, 2 = none here */
 export interface Sup { geo: string; cuts?: Uint32Array; mark: Uint8Array }
+/** Holds while the part is still the mesh `of` with the paint and marks it had right after. */
+export interface Full { geo: string; paint?: Uint8Array; cuts?: Uint32Array; sup?: Sup; scale: [number, number, number]; wall: number; of: string; paintAfter?: Uint8Array; supAfter?: Sup }
+export const fullOf = (p: ScenePart): Full | null => (p.full && p.full.of === p.geo && p.full.paintAfter === p.paint && !p.cuts ? p.full : null);
+/** Settings of the Hollow tool. Spots are in the object's own space, before its scale. */
+export interface Hollow {
+  scope: 'all' | 'part'; wall: number; xray: boolean; /** keep automatic supports out of the inside */ clear: boolean;
+  holes: boolean; dia: number; shape: import('../engine/hollow').HoleShape; where: 'low' | 'tap'; count: number; plugs: boolean; gap: number;
+  spots: { o: string; at: [number, number, number]; out: [number, number, number] }[];
+}
 export interface Bare { geo: string; paint?: Uint8Array; cuts?: Uint32Array; with?: Uint8Array }
 export interface SceneObject {
   id: string; name: string; parts: ScenePart[];
@@ -47,6 +58,8 @@ export interface SceneObject {
   sample?: string;
   /** texts on this object that can still be edited */
   texts?: TextConfig[];
+  /** plugs for the drain holes of this object */
+  plugOf?: string;
 }
 /** The text being typed right now. */
 export interface TextEdit {
@@ -63,7 +76,7 @@ export interface Result {
   printer: Printer; filaments: Filament[]; process: Process | null;
 }
 export type Mode = 'prepare' | 'preview';
-export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text';
+export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text' | 'hollow';
 export type FaceMode = 'pull' | 'move' | 'tilt' | 'size';
 /** What the push/pull panel needs to know about the selected face. All lengths in mm. */
 export interface FaceInfo {
@@ -139,6 +152,7 @@ export interface State {
   edge: { kind: 'round' | 'bevel'; size: number; corners: boolean; info: { count: number; max: number } | null };
   cut: CutOptions;
   detail: Detail; placed: DetailInfo | null;
+  hollow: Hollow;
   /** text tool: add or edit, or wipe old lettering and write anew */
   /** by a tap, or by a box drawn over the model; `textWipe`: the box takes old lettering off first */
   textKind: 'add' | 'box'; textWipe: boolean; text: TextEdit | null;
@@ -196,7 +210,7 @@ export const useApp = create<State>()(() => ({
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
   edge: { kind: 'round', size: 2, corners: false, info: null },
   plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, count: 2, dia: 5, gap: 0.2 },
-  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, textKind: 'add', textWipe: false, text: null,
+  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, hollow: { scope: 'all', wall: 2, xray: true, clear: true, holes: false, dia: 4, shape: 'round', where: 'low', count: 1, plugs: false, gap: 0.15, spots: [] }, textKind: 'add', textWipe: false, text: null,
   events: [], job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
   dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,
@@ -256,7 +270,7 @@ export function isOutside(o: SceneObject, p: Printer): boolean {
 }
 
 /** Every mesh a list of objects needs, shown or not. */
-export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => [p.geo, ...(p.bare ? [p.bare.geo] : []), ...(p.sup ? [p.sup.geo] : [])]));
+export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => [p.geo, ...(p.bare ? [p.bare.geo] : []), ...(p.sup ? [p.sup.geo] : []), ...(fullOf(p) ? [p.full!.geo, ...(p.full!.sup ? [p.full!.sup.geo] : [])] : [])]));
 /** Supports are being painted: their marks show, and so do steep surfaces. */
 export const marking = (s: Pick<State, 'mode' | 'tool' | 'brush'>): boolean => s.mode === 'prepare' && s.tool === 'paint' && s.brush.what === 'support';
 /** Set by the text editor: `settle` ends typing and books it as one undo step, `cancel` puts everything back, `finish` waits for the last letter first. */

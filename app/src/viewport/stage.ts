@@ -10,10 +10,11 @@ import { layFlat } from '../app/actions';
 import { geos, tree } from '../app/geometry';
 import { inTurn } from '../app/model';
 import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
+import { HollowTool } from './hollowtool';
 import { marksOf, pickMarks, supSkin } from '../app/marks';
 import type { Marks } from '../engine/regions';
 import { hooks } from '../app/slicer';
-import { marking, boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, pickedPart, SceneObject, ScenePart, set, shownParts, State, useApp } from '../app/store';
+import { fullOf, marking, boxOfObject, dropped, edit, get, globalMove, isOutside, matrixOf, pickedPart, SceneObject, ScenePart, set, shownParts, State, useApp } from '../app/store';
 import { boxOfPart, transformPart } from '../app/parts';
 import { buildBed, buildNozzle, disposeTree } from './bed';
 import { DetailTool } from './detailtool';
@@ -121,8 +122,8 @@ export class Stage implements View {
 
     this.note.className = 'pointer-events-none absolute left-0 top-0 z-10 hidden whitespace-nowrap rounded-md border border-line2 bg-panel px-2 py-1 font-medium shadow-lg shadow-black/50';
     host.append(this.note);
-    const face = new FaceTool(this), stretch = new PlaneTool(this, 'stretch'), cut = new PlaneTool(this, 'cut'), detail = new DetailTool(this), edge = new EdgeTool(this), text = new TextTool(this);
-    this.shapers = { face, edge, stretch, cut, detail, text };
+    const face = new FaceTool(this), stretch = new PlaneTool(this, 'stretch'), cut = new PlaneTool(this, 'cut'), detail = new DetailTool(this), edge = new EdgeTool(this), text = new TextTool(this), hollow = new HollowTool(this);
+    this.shapers = { face, edge, stretch, cut, detail, text, hollow };
     this.text = text;
     hooks.text = (v) => text.apply(v);
     hooks.letters = (o, p) => this.spotOn(o, p);
@@ -242,7 +243,7 @@ export class Stage implements View {
   private sync(s: State, p: State | null): void {
     const ch = (k: keyof State): boolean => !p || s[k] !== p[k];
     if (ch('printer') && (!p || s.printer.bedX !== p.printer.bedX || s.printer.bedY !== p.printer.bedY || s.printer.bedZ !== p.printer.bedZ)) { this.syncBed(s); if (p) this.home(); }
-    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || marking(s) !== marking(p!) || ((s.showOverhangs || marking(s)) && ch('process'))) this.syncModels(s);
+    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || marking(s) !== marking(p!) || ((s.tool === 'hollow' || p?.tool === 'hollow') && (ch('tool') || ch('hollow'))) || ((s.showOverhangs || marking(s)) && ch('process'))) this.syncModels(s);
     if (ch('selected') || ch('part') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
     if (ch('tool')) this.syncBrackets(s);
     if (p && this.tool) this.tool.sync(s, p);
@@ -289,12 +290,12 @@ export class Stage implements View {
         const base = bad ? '#ff5a67' : painted ? '#ffffff' : s.filaments[Math.min(q.slot, s.filaments.length - 1)]?.color ?? '#cccccc';
         mat.color.set(base);
         mat.emissive.set(s.mode !== 'prepare' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
-        const ghost = s.mode === 'preview';
-        mat.transparent = ghost; mat.opacity = ghost ? 0.12 : 1; mat.depthWrite = !ghost;
+        const ghost = s.mode === 'preview', clear = !ghost && s.tool === 'hollow' && s.hollow.xray && !!fullOf(q);
+        mat.transparent = ghost || clear; mat.opacity = ghost ? 0.12 : clear ? 0.34 : 1; mat.depthWrite = !ghost && !clear; mat.side = clear ? THREE.DoubleSide : THREE.FrontSide;
         mat.userData.over.value = (s.showOverhangs || marking(s)) && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
         mat.userData.soft.value = marking(s) ? 1 : 0;
-        m.castShadow = !ghost;
-        mat.needsUpdate = mat.userData.was !== `${painted}${ghost}`; mat.userData.was = `${painted}${ghost}`;
+        m.castShadow = !ghost && !clear;
+        mat.needsUpdate = mat.userData.was !== `${painted}${ghost}${clear}`; mat.userData.was = `${painted}${ghost}${clear}`;
       }
     }
     this.models.visible = s.mode === 'prepare' || s.ghost;
@@ -761,7 +762,7 @@ export class Stage implements View {
     if (!st.skin.touched.length) return;
     if (st.sup) { st.skin.touched.length = 0; this.showMarks(st.mesh, st.part, pickMarks(st.skin.soup(), st.paint)); this.invalidate(); return; }
     this.paintPart(st.mesh, st.part, get(), st);
-    mat.vertexColors = true; mat.color.set('#ffffff'); mat.needsUpdate = mat.userData.was !== 'truefalse'; mat.userData.was = 'truefalse';
+    mat.vertexColors = true; mat.color.set('#ffffff'); mat.needsUpdate = mat.userData.was !== 'truefalsefalse'; mat.userData.was = 'truefalsefalse';
     this.invalidate();
   }
   private endStroke(): void {

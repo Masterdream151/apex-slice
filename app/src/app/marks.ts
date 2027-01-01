@@ -43,6 +43,14 @@ export function onto(s: Sup, skin: Skin, more: Uint8Array[] = []): Uint8Array[] 
   const bvh = new MeshBVH(g, { indirect: true } as never), still = new THREE.Matrix4(), v = new THREE.Vector3(), hit = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
   return skin.adopt((b) => bvh.intersectsBox(b, still), (x, y, z) => { const h = bvh.closestPointToPoint(v.set(x, y, z), hit, 0, 0.02); return h && h.distance < 0.02 ? kinds[h.faceIndex] : 0; }, lists);
 }
+/** The same marks and some more triangles of one kind. */
+export function withMarks(s: Sup | undefined, P: Float32Array, pick: Uint8Array, kind: 1 | 2): Sup | undefined {
+  const a = s ? marksOf(s) : { positions: new Float32Array(0), kinds: new Uint8Array(0) }, b = pickMarks(P, pick);
+  if (!b.kinds.length) return s;
+  const q = new Float32Array(a.positions.length + b.positions.length), mark = new Uint8Array(a.kinds.length + b.kinds.length).fill(kind);
+  q.set(a.positions); q.set(b.positions, a.positions.length); mark.set(a.kinds);
+  return { geo: register(q), mark };
+}
 /** A skin to paint marks on, with those that are there already. */
 export function supSkin(p: ScenePart): { skin: Skin; mark: Uint8Array } {
   const s = p.sup;

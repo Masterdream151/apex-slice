@@ -184,6 +184,7 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
 /** Helpers for automated tests, only reachable with #debug in the address. */
 const testing = (v: Stage | null) => ({
   /** open raised text: distance of its corners from the bodies below, along the line of sight and to the nearest point */
+  volumes: () => get().objects.map((o) => o.parts.map((q) => geos.get(q.geo)!.volume * Math.abs(o.scale[0] * o.scale[1] * o.scale[2]))),
   save3mf: () => exportModel('3mf', 'plate'),
   /** mm² marked for and against supports */
   markArea: () => { const a = [0, 0, 0]; for (const o of get().objects) for (const q of o.parts) if (q.sup) { const m = marksOf(q.sup), P = m.positions; m.kinds.forEach((k, t) => { const i = t * 9, u = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]]; a[k] += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; }); } return a.slice(1); },
@@ -408,7 +409,7 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
       if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move', menu: false }));
       if (k === 'a') return run(autoArrange);
       if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
-      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text' } as const)[k as 'm'];
+      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text', h: 'hollow' } as const)[k as 'm'];
       if (tool) run(() => set({ tool, selected: s.selected.length || !s.objects.length ? s.selected : [s.objects[0].id] }));
     };
     window.addEventListener('keydown', key);
