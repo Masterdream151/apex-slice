@@ -26,6 +26,9 @@ const p = (d: Partial<Process> = {}): Process => ({ ...PROCESSES[0], ...d }), H 
   const s = newSlopes(20), wall: number[] = []; for (let i = 0; i < 40; i++) { const a = (i * Math.PI) / 20, b = ((i + 1) * Math.PI) / 20, q = (t: number, z: number): number[] => [30 * Math.cos(t), 30 * Math.sin(t), z]; wall.push(...q(a, 0), ...q(b, 0), ...q(b, 20), ...q(a, 0), ...q(b, 20), ...q(a, 20)); }
   addSlopes(s, wall, null); addSlopes(s, [40, 0, 0, 41, 0, 4, 40, 0.4, 0], null); const h = layThrough(20, p({ adaptive: true }), layerProfile(20, p({ adaptive: true }), s, []).want);
   check('a small slope beside a tall wall does not slow all of it down', at(h, 15) === 0.28 && h.count < 85, `${h.count} layers`);
+  // adding and taking away thousands of small areas leaves crumbs, also negative ones, where there is nothing but upright wall
+  const c = newSlopes(20); addSlopes(c, wall, null); c.area[40][200] -= 1e-7; c.area[3][600] += 1e-7; const w = layerProfile(20, p({ adaptive: true }), c, []).want;
+  check('rounding crumbs never spoil the layers', w.every((v) => Math.abs(v - 0.28) < 1e-6), `${w.filter((v) => !(Math.abs(v - 0.28) < 1e-6)).length} of ${w.length} wrong`);
 }
 { // turned, scaled and moved the way the app does it, or already in place: the same answer
   const c = Math.cos(0.5), d = Math.sin(0.5), M = [1.3, 0, 0, 0, 0, 1.3 * c, 1.3 * d, 0, 0, -1.3 * d, 1.3 * c, 0, 5, 6, 30, 1], Q = new Float32Array(box.length);

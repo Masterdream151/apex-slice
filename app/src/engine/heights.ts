@@ -29,8 +29,8 @@ const isHand = (hand: number[] | null | undefined): hand is number[] => !!hand &
 export const uneven = (p: Process, hand?: number[] | null): boolean => p.adaptive || isHand(hand);
 
 /** How much surface leans how far at every height. Level faces leave no steps and are left out. */
-export interface Slopes { bins: number; area: Float32Array[] }
-export const newSlopes = (maxZ: number): Slopes => { const bins = Math.ceil(maxZ / BIN) + 2; return { bins, area: Array.from({ length: LEVELS }, () => new Float32Array(bins + 1)) }; };
+export interface Slopes { bins: number; area: Float64Array[] }
+export const newSlopes = (maxZ: number): Slopes => { const bins = Math.ceil(maxZ / BIN) + 2; return { bins, area: Array.from({ length: LEVELS }, () => new Float64Array(bins + 1)) }; };
 /** Add triangles: corners `V` with triangles `T`, or loose ones without. `m`: column-major 4×4 that puts them on the plate. Ranges are added at their ends and summed up afterwards. */
 export function addSlopes({ bins, area }: Slopes, V: ArrayLike<number>, T: ArrayLike<number> | null, m?: ArrayLike<number>): void {
   const n = T ? T.length : V.length / 3, flip = m ? [m[2], m[6], m[10], m[14]] : null, full = !!m && (Math.abs(m[1]) + Math.abs(m[2]) + Math.abs(m[4]) + Math.abs(m[6]) + Math.abs(m[8]) + Math.abs(m[9]) > 1e-9 || Math.abs(m[0] - m[10]) + Math.abs(m[5] - m[10]) > 1e-9);
@@ -63,7 +63,7 @@ function wished(bins: number, p: Process, slopes: Slopes | null, bands: Band[]):
   const proud = p.layerHeight * 0.5 * 2 ** ((50 - (p.adaptDetail ?? 50)) / 50), run = new Float64Array(LEVELS), loud = Float64Array.from(run, (_, k) => ((k + 0.5) / LEVELS) ** 4);
   for (let i = 0; i < bins; i++) {
     let all = 0, sum = 0;
-    for (let q = 0; q < LEVELS; q++) { const a = (run[q] += slopes.area[q][i]); all += a; sum += a * loud[q]; }
+    for (let q = 0; q < LEVELS; q++) { const a = (run[q] += slopes.area[q][i]); if (a > 1e-6) { all += a; sum += a * loud[q]; } } // adding and taking away again leaves crumbs, which may be negative
     if (all > 0.05) want[i] = Math.max(lo, Math.min(hi, proud / Math.sqrt(Math.sqrt(sum / all)))); // less than about 1 mm of outline is noise
   }
   return want;
@@ -110,6 +110,7 @@ export function layThrough(maxZ: number, p: Process, want: Float64Array): LayerG
   for (let z = p.firstLayerHeight; z < maxZ;) {
     let h = least(z, z);
     for (let k = 0; k < 4; k++) h = Math.min(h, least(z, z + h));
+    if (!(h > 0 && h < 10)) h = p.layerHeight;
     h = Math.abs(h - p.layerHeight) < 1e-4 ? p.layerHeight : Math.max(0.01, Math.round(h * 100) / 100); // whole hundredths
     z = Math.round((z + h) * 1000) / 1000;
     list.push([z, h]);
