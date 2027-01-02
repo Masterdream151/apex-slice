@@ -35,7 +35,10 @@ export interface Marks { positions: Float32Array; kinds: Uint8Array }
 /** What one object or piece may set for itself. Layer heights are shared by the whole plate. */
 export const OWN_KEYS = ['infillDensity', 'infillPattern', 'wallCount', 'topLayers', 'bottomLayers', 'support', 'ironing', 'fuzzy', 'flowRatio'] as const;
 export type Own = Partial<Pick<Process, (typeof OWN_KEYS)[number]>>;
-export interface ObjectInput { id: string; name: string; parts: PartInput[] }
+export interface ObjectInput { id: string; name: string; parts: PartInput[]; /** other settings between two heights */ bands?: Band[] }
+/** From `z0` up to `z1` mm above the plate an object may have settings of its own, and its own layer height. */
+export interface Band { z0: number; z1: number; own: Own; layerHeight?: number }
+const inBand = (b: Band, z: number): boolean => z > b.z0 - 1e-6 && z < b.z1 - 1e-6;
 
 /** Vertical layout shared by all objects on the plate. */
 export interface LayerGrid {
@@ -46,11 +49,23 @@ export interface LayerGrid {
   /** slicing plane (middle of the layer), mm */
   mid: Float64Array;
 }
-export function layerGrid(maxZ: number, p: Process, meshes: IndexedMesh[] = []): LayerGrid {
+export function layerGrid(maxZ: number, p: Process, meshes: IndexedMesh[] = [], bands: Band[] = []): LayerGrid {
   // A layer exists when its mid-plane still cuts the model.
   const n = maxZ <= p.firstLayerHeight / 2 ? 0 : Math.max(1, Math.ceil((maxZ - p.firstLayerHeight - 1e-6) / p.layerHeight + 0.5));
   const list: [number, number][] = [];
-  if (p.adaptive && n) {
+  const high = bands.filter((b) => b.layerHeight);
+  if (!p.adaptive && high.length && n) { // the thinnest wish wins; a layer ends where a band begins
+    const edges = high.flatMap((b) => [b.z0, b.z1]);
+    list.push([p.firstLayerHeight, p.firstLayerHeight]);
+    for (let z = p.firstLayerHeight; z < maxZ;) {
+      const wish = high.filter((b) => inBand(b, z + 0.005)).map((b) => b.layerHeight!);
+      let h = wish.length ? Math.min(...wish) : p.layerHeight;
+      const e = Math.min(...edges.filter((q) => q > z + 0.005)), left = e - z;
+      if (left < h * 1.5 && left > 0.04) h = left <= h + 1e-6 ? left : left / 2 >= 0.04 ? left / 2 : h;
+      h = Math.max(0.01, Math.round(h * 1000) / 1000); z = Math.round((z + h) * 1000) / 1000;
+      list.push([z, h]);
+    }
+  } else if (p.adaptive && n) {
     const want = slopeProfile(maxZ, p, meshes);
     list.push([p.firstLayerHeight, p.firstLayerHeight]);
     for (let z = p.firstLayerHeight; z < maxZ;) {
@@ -159,16 +174,21 @@ export function sliceObject(obj: ObjectInput, meshes: IndexedMesh[], grid: Layer
   let gapsClosed = 0;
   const sets: Process[] = [], names: string[] = [];
   obj.parts.forEach((part, k) => {
-    const own = Object.fromEntries(OWN_KEYS.filter((q) => part.own?.[q] !== undefined && part.own[q] !== p[q]).map((q) => [q, part.own![q]])), name = JSON.stringify(own);
-    let set = names.indexOf(name);
-    if (set < 0) { set = names.push(name) - 1; sets.push(names[set] === '{}' ? p : { ...p, ...own }); }
-    const mine = set * 256, wallDepth = U(p.outerWidth) + Math.max(1, sets[set].wallCount - 1) * U(p.lineWidth);
+    const setOf = (w: Own): number => {
+      const own = Object.fromEntries(OWN_KEYS.filter((q) => w[q] !== undefined && w[q] !== p[q]).map((q) => [q, w[q]])), name = JSON.stringify(own);
+      let s = names.indexOf(name);
+      if (s < 0) { s = names.push(name) - 1; sets.push(names[s] === '{}' ? p : ({ ...p, ...own } as Process)); }
+      return s;
+    };
+    const set = setOf(part.own ?? {}), bands = (obj.bands ?? []).filter((b) => Object.values(b.own).some((v) => v !== undefined));
+    const perLayer = bands.length ? Array.from(zs, (z) => { const l = bands.filter((b) => inBand(b, z)); return l.length ? setOf(Object.assign({}, part.own, ...l.map((b) => Object.fromEntries(Object.entries(b.own).filter(([, v]) => v !== undefined))))) : set; }) : null;
+    const wallDepth = U(p.outerWidth) + Math.max(1, sets[set].wallCount - 1) * U(p.lineWidth);
     const mesh = meshes[k];
     const res = sliceMesh(mesh, zs, U(p.resolution));
     gapsClosed += res.gapsClosed;
     const caps = mesh.paint ? paintedCaps(mesh, grid, sets[set]) : null;
     for (let i = 0; i < n; i++) {
-      const R = res.layers[i].loops;
+      const R = res.layers[i].loops, mine = (perLayer ? perLayer[i] : set) * 256;
       if (!R.length) continue;
       const m = perSlot[i];
       if (k > 0) for (const [s, a] of m) { const rest = diff(a, R); if (rest.length) m.set(s, rest); else m.delete(s); }

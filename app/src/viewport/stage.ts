@@ -11,6 +11,7 @@ import { geos, tree } from '../app/geometry';
 import { inTurn } from '../app/model';
 import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
 import { HollowTool } from './hollowtool';
+import { MeasureTool } from './measuretool';
 import { marksOf, pickMarks, supSkin } from '../app/marks';
 import type { Marks } from '../engine/regions';
 import { hooks } from '../app/slicer';
@@ -126,7 +127,7 @@ export class Stage implements View {
     this.note.className = 'pointer-events-none absolute left-0 top-0 z-10 hidden whitespace-nowrap rounded-md border border-line2 bg-panel px-2 py-1 font-medium shadow-lg shadow-black/50';
     host.append(this.note);
     const face = new FaceTool(this), stretch = new PlaneTool(this, 'stretch'), cut = new PlaneTool(this, 'cut'), detail = new DetailTool(this), edge = new EdgeTool(this), text = new TextTool(this), hollow = new HollowTool(this);
-    this.shapers = { face, edge, stretch, cut, detail, text, hollow };
+    this.shapers = { face, edge, stretch, cut, detail, text, hollow, measure: new MeasureTool(this) };
     this.text = text;
     hooks.text = (v) => text.apply(v);
     hooks.letters = (o, p) => this.spotOn(o, p);

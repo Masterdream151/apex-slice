@@ -1,9 +1,14 @@
 /** Printers, calibration prints, brim ears and painted seams. */
+import Module, { type ManifoldToplevel } from 'manifold-3d';
+import { lighter } from '../src/engine/lighter';
+import { buildMesh } from '../src/engine/mesh';
+import { solve } from '../src/engine/solid';
 import { basic } from '../src/app/basics';
 import { flowTiles, retractTower, tempTower, TestModel, tunesOf } from '../src/app/calib';
 import { runSlice } from '../src/engine/pipeline';
 import { FILAMENTS, PRINTERS, Process, PROCESSES } from '../src/engine/settings';
-import type { Marks } from '../src/engine/regions';
+import { purgeVolume } from '../src/engine/generate';
+import type { Band, Marks } from '../src/engine/regions';
 
 let failed = 0;
 const check = (name: string, ok: boolean, note = ''): void => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${note ? `  (${note})` : ''}`); };
@@ -77,6 +82,53 @@ for (const len of [0.8, 5]) {
   }
   const not = starts(slice(box, {}, PRINTERS[0], marks(4)));
   check('"not here" keeps it out of the corners', not.length > 90 && not.every(([x, y]) => Math.hypot(Math.abs(x) - 15, Math.abs(y) - 15) > 2), `${not.length} layers, nearest ${Math.min(...not.map(([x, y]) => Math.hypot(Math.abs(x) - 15, Math.abs(y) - 15))).toFixed(2)} mm`);
+}
+// soft seams
+{
+  const plain = slice(basic('cylinder')), g = slice(basic('cylinder'), { scarf: 'smooth' }), sum = (t: string): number => t.split('\n').reduce((a, l) => a + (/^G1 X.* E([\d.]+)/.test(l) ? +/E([\d.]+)/.exec(l)![1] : 0), 0);
+  const climbs = (g.match(/^G1 X\S+ Y\S+ Z\S+ E/gm) ?? []).length;
+  check('soft seam climbs while printing', climbs > 500 && !/^G1 X\S+ Y\S+ Z\S+ E/m.test(plain), `${climbs} climbing moves`);
+  check('and uses the same amount of plastic', Math.abs(sum(g) / sum(plain) - 1) < 0.004, (sum(g) / sum(plain)).toFixed(4));
+  const zs = [...g.matchAll(/^G1 X\S+ Y\S+ Z([\d.]+) E/gm)].map((m) => +m[1]); check('heights stay inside the print', Math.min(...zs) > 0.2 && Math.max(...zs) <= 30.001, `${Math.min(...zs)} to ${Math.max(...zs)}`);
+  check('a square corner keeps the plain seam', !/^G1 X\S+ Y\S+ Z\S+ E/m.test(slice(box, { scarf: 'smooth' })));
+  check('everywhere means corners too', /^G1 (X\S+ )?(Y\S+ )?Z\S+ E/m.test(slice(box, { scarf: 'all' })));
+}
+// settings by height
+{
+  const P = PRINTERS[0], run = (bands: Band[], over: Partial<Process> = {}): string => new TextDecoder().decode(runSlice({ objects: [{ id: 'a', name: 'b', bands, parts: [{ name: 'b', positions: box, matrix: at(175, 175), slot: 0 }] }], printer: P, filaments: [FILAMENTS[0]], process: { ...PROCESSES[0], ...over }, stamp: 't' }, () => {}).gcode);
+  const g = run([{ z0: 5, z1: 10, own: { wallCount: 6 }, layerHeight: 0.1 }]), tops = [...new Set([...g.matchAll(/^;Z:([\d.]+)/gm)].map((m) => +m[1]))], inside = tops.filter((z) => z > 5.001 && z <= 10.001), outside = tops.filter((z) => z <= 5.001);
+  check('thinner layers from 5 to 10 mm only', inside.length === 50 && outside.length === 25, `${outside.length} below, ${inside.length} inside, ${tops.length} in all, ${outside.slice(-3)}, ${outside.slice(0,3)}`);
+  const inner = (z0: number, z1: number): number => { let z = 0, type = '', e = 0, x = 0, y = 0; for (const l of g.split('\n')) { const q = /^;Z:([\d.]+)/.exec(l); if (q) z = +q[1]; if (l.startsWith(';TYPE:')) type = l.slice(6); const X = /X([\d.]+)/.exec(l), Y = /Y([\d.]+)/.exec(l), nx = X ? +X[1] : x, ny = Y ? +Y[1] : y; if (/^G1 .*E[\d.]/.test(l) && type === 'Inner wall' && Math.abs(z - z1) < 0.06) e += Math.hypot(nx - x, ny - y); x = nx; y = ny; } return e; };
+  check('and six walls there', inner(0, 7.5) > inner(0, 15) * 2, `${inner(0, 7.5).toFixed(0)} mm of inner wall at 7.5, ${inner(0, 15).toFixed(0)} at 15`);
+}
+// purging by colour
+{
+  const F = (color: string, material = 'PLA'): typeof FILAMENTS[0] => ({ ...FILAMENTS[0], color, material }), q = { primeVolume: 100, primeByColor: true }, v = (a: string, b: string): number => purgeVolume(F(a), F(b), q);
+  check('black to white takes the most, white to black the least', v('#000000', '#ffffff') === 100 && v('#ffffff', '#000000') < 35, `${v('#000000', '#ffffff')} and ${v('#ffffff', '#000000')}`);
+  check('red to white is a lot, red to blue in between', v('#ff0000', '#ffffff') > 80 && v('#ff0000', '#0000ff') < 60, `${v('#ff0000', '#ffffff').toFixed(0)} and ${v('#ff0000', '#0000ff').toFixed(0)}`);
+  check('another material is flushed fully', purgeVolume(F('#ffffff'), F('#000000', 'PETG'), q) === 100);
+  const two = (primeByColor: boolean): { g: string; tower: number } => { const r = runSlice({ objects: [0, 1].map((i) => ({ id: `o${i}`, name: 'b', parts: [{ name: 'b', positions: box, matrix: at(140 + i * 40, 175), slot: i }] })), printer: PRINTERS[0], filaments: [F('#ffffff'), F('#101010')], process: { ...PROCESSES[0], primeByColor }, stamp: 't' }, () => {}), g = new TextDecoder().decode(r.gcode); let type = '', e = 0; for (const l of g.split('\n')) { if (l.startsWith(';TYPE:')) type = l.slice(6); const m = /^G1 X.* E([\d.]+)/.exec(l); if (m && /rime/.test(type)) e += +m[1]; } return { g, tower: e }; };
+  const a = two(false), b = two(true); check('less plastic in the tower', b.tower < a.tower * 0.85 && b.tower > 0, `${(a.tower / 1000).toFixed(2)} m before, ${(b.tower / 1000).toFixed(2)} m now`);
+}
+// dovetails and lighter meshes
+{
+  const M = await (Module as unknown as () => Promise<ManifoldToplevel>)(); M.setup();
+  const vol = (P: Float32Array): number => buildMesh(P).stats.volume, open = (P: Float32Array): number => buildMesh(P).stats.openEdges;
+  for (const [name, normal, offset] of [['upright cut', [1, 0, 0], 0], ['level cut', [0, 0, 1], 10]] as const) {
+    const r = solve(M, { op: 'slice', base: { positions: box }, normal: [...normal], offset, pins: { dove: true, count: 1, radius: 6, depth: 7, clearance: 0.1 } }), [far, near] = r.parts;
+    check(`dovetail, ${name}: closed halves, tongue and groove`, r.doves === 1 && !open(far.positions) && !open(near.positions) && vol(near.positions) > 9000 + 300 && vol(far.positions) < 9000 - 300, `${vol(near.positions).toFixed(0)} + ${vol(far.positions).toFixed(0)} of 18000 mm³`);
+    const gone = 18000 - vol(near.positions) - vol(far.positions); check('  with a little play and no overlap', gone > 5 && gone < 200, `${gone.toFixed(1)} mm³ of air`);
+    let over = 0; try { over = vol(solve(M, { op: 'keep', base: far, tools: [near] }).parts[0].positions); } catch { /* nothing in common */ } check('  halves do not run into each other', over < 0.01, `${over} mm³`);
+  }
+}
+{
+  const ball = basic('sphere'), r = await lighter(ball, undefined, 0.03), r2 = await lighter(ball, undefined, 0.1);
+  check('a ball gets lighter and stays closed', r.positions.length < ball.length * 0.6 && !buildMesh(r.positions).stats.openEdges && r2.positions.length < r.positions.length, `${ball.length / 9} → ${r.positions.length / 9} → ${r2.positions.length / 9} triangles`);
+  let worst = 0; for (let i = 0; i < r.positions.length; i += 9) { const c = [0, 1, 2].map((k) => (r.positions[i + k] + r.positions[i + 3 + k] + r.positions[i + 6 + k]) / 3); worst = Math.max(worst, Math.abs(Math.hypot(c[0], c[1], c[2] - 15) - 15)); }
+  check('and round', worst < 0.1, `${worst.toFixed(3)} mm off at most`);
+  const paint = new Uint8Array(ball.length / 9); for (let t = 0; t < paint.length; t++) paint[t] = ball[t * 9] + ball[t * 9 + 3] + ball[t * 9 + 6] > 0 ? 2 : 0;
+  const p = await lighter(ball, paint, 0.03), side = (q: number): boolean => p.positions[q * 9] + p.positions[q * 9 + 3] + p.positions[q * 9 + 6] > 0; let wrong = 0; p.paint!.forEach((k, t) => { if ((k === 2) !== side(t)) wrong++; });
+  check('paint keeps its border', p.positions.length < ball.length * 0.7 && !buildMesh(p.positions).stats.openEdges && !wrong, `${p.positions.length / 9} triangles, ${wrong} on the wrong side`);
 }
 console.log(failed ? `\n${failed} failed` : '\nall good');
 process.exit(failed ? 1 : 0);

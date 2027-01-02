@@ -51,9 +51,10 @@ export async function lengthen(o: SceneObject, n: V3, d: number, by: number): Pr
   return out;
 }
 
-export interface Pieces { near: SceneObject | null; far: SceneObject | null; pins: SceneObject | null }
+export interface Pieces { near: SceneObject | null; far: SceneObject | null; pins: SceneObject | null; doves: number }
 /** Cut an object in two. Both results stand where their half stood. */
 export async function divide(o: SceneObject, n: V3, d: number, pins?: Pins, names: [string, string] = ['1', '2']): Promise<Pieces> {
+  let doves = 0;
   const near: NewPart[] = [], far: NewPart[] = [], studs: { radius: number; length: number }[] = [];
   // Pins go through the part with the largest cut surface.
   const size = o.parts.map((p) => { const { seg } = section(bodyOf(o, p).positions, n, d); let l = 0; for (let i = 0; i < seg.length; i += 6) l += Math.hypot(seg[i] - seg[i + 3], seg[i + 1] - seg[i + 4], seg[i + 2] - seg[i + 5]); return l; }), main = size.indexOf(Math.max(...size));
@@ -64,12 +65,13 @@ export async function divide(o: SceneObject, n: V3, d: number, pins?: Pins, name
     else {
       const r = await solid({ op: 'slice', base: b, normal: n, offset: d, pins: i === main ? pins : undefined });
       far.push({ ...r.parts[0], ...base }); near.push({ ...r.parts[1], ...base });
-      studs.push(...(r.pins ?? []));
+      studs.push(...(r.pins ?? [])); doves += r.doves ?? 0;
     }
   }
   if (!near.length || !far.length) throw new Error('The plane does not pass through the part.');
   const slot = o.parts[main].slot;
   return {
+    doves,
     near: rebuilt(o, near, { id: uid('o'), name: `${o.name} (${names[0]})` }), far: rebuilt(o, far, { id: uid('o'), name: `${o.name} (${names[1]})` }),
     pins: studs.length ? rebuilt(o, [{ name: 'Pins', slot, positions: cylinders(studs) }], { id: uid('o'), name: `${o.name} pins`, quat: [0, 0, 0, 1] }) : null,
   };

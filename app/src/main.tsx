@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { addSample } from './app/actions';
+import { prepareInstall } from './app/install';
 import { downloads } from './app/save';
 import { recall, remember } from './app/session';
 import { recallFonts } from './fonts/fontRegistry';
@@ -20,6 +21,7 @@ interface Snapshot { saved?: Parameters<typeof restore>[0]; scene?: { sample: st
 interface Hot { snapshot(f: () => unknown): void; ready?(f: (d: Snapshot) => void): void; data?: Snapshot }
 const hot = (window as unknown as { claude?: { hot?: Hot } }).claude?.hot;
 
+prepareInstall();
 async function start(d: Snapshot): Promise<void> {
   if (d?.saved) set(restore(d.saved));
   createRoot(document.getElementById('root')!).render(<StrictMode><Rescue><App /></Rescue></StrictMode>);

@@ -5,7 +5,7 @@ import type { Own } from '../engine/regions';
 
 export interface OutPart { name: string; slot: number; positions: Float32Array; paint?: Uint8Array; /** support paint, per triangle */ marks?: Uint8Array; own?: Own }
 /** `matrix` is column-major 4 × 4, rotation and translation only. */
-export interface OutObject { name: string; parts: OutPart[]; matrix: ArrayLike<number>; own?: Own }
+export interface OutObject { name: string; parts: OutPart[]; matrix: ArrayLike<number>; own?: Own; /** plate it stands on, when there are several */ plate?: number }
 
 export function writeSTL(list: OutObject[], name: string): Uint8Array {
   const n = list.reduce((a, o) => a + o.parts.reduce((b, p) => b + p.positions.length / 9, 0), 0), out = new Uint8Array(84 + n * 50), v = new DataView(out.buffer);
@@ -43,6 +43,7 @@ function ownMeta(o: Own = {}): string {
  * @param extra text stored as Metadata/apexslice.json, used to reopen the plate with its settings
  */
 export function write3MF(list: OutObject[], colors: string[], extra?: string): Uint8Array {
+  const on: [number, number][] = [];
   const res: string[] = [], items: string[] = [], conf: string[] = [];
   let id = 1;
   res.push(`<basematerials id="${id}">${colors.map((c, i) => `<base name="T${i}" displaycolor="${c.toUpperCase()}FF"/>`).join('')}</basematerials>`);
@@ -59,6 +60,7 @@ export function write3MF(list: OutObject[], colors: string[], extra?: string): U
     }
     res.push(`<object id="${++id}" type="model" name="${esc(o.name)}"><components>${kids.map((k) => `<component objectid="${k}"/>`).join('')}</components></object>`);
     const m = o.matrix;
+    if (o.plate !== undefined) on.push([o.plate, id]);
     items.push(`<item objectid="${id}" transform="${[0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14].map((k) => num(m[k])).join(' ')}" printable="1"/>`);
     conf.push(`<object id="${id}"><metadata key="name" value="${esc(o.name)}"/><metadata key="extruder" value="${slot(o.parts[0].slot) + 1}"/>${ownMeta(o.own)}${parts.join('')}</object>`);
   }
@@ -67,7 +69,7 @@ export function write3MF(list: OutObject[], colors: string[], extra?: string): U
     '[Content_Types].xml': strToU8(`${head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/><Default Extension="json" ContentType="application/json"/></Types>`),
     '_rels/.rels': strToU8(`${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>`),
     '3D/3dmodel.model': strToU8(`${head}<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">ApexSlice</metadata><resources>${res.join('\n')}</resources><build>${items.join('')}</build></model>`),
-    'Metadata/model_settings.config': strToU8(`${head}<config>${conf.join('')}</config>`),
+    'Metadata/model_settings.config': strToU8(`${head}<config>${conf.join('')}${on.length ? Array.from({ length: Math.max(...on.map((q) => q[0])) + 1 }, (_, i) => `<plate><metadata key="plater_id" value="${i + 1}"/><metadata key="plater_name" value=""/><metadata key="locked" value="false"/>${on.filter((q) => q[0] === i).map(([, k]) => `<model_instance><metadata key="object_id" value="${k}"/><metadata key="instance_id" value="0"/></model_instance>`).join('')}</plate>`).join('') : ''}</config>`),
   };
   if (extra) files['Metadata/apexslice.json'] = strToU8(extra);
   return zipSync(files, { level: 6 });

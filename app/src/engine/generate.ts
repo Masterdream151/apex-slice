@@ -7,13 +7,13 @@
  * layer takes before its first line can be written.
  */
 import { VERSION } from './version';
-import { brimLoops, convexHull, earLoops, planTower, rectPath, skirtLoops, Tower } from './adhesion';
+import { brimLoops, convexHull, earLoops, planTower, purgeRows, rectPath, skirtLoops, Tower } from './adhesion';
 import { Feat, FEATURES } from './features';
 import { boxOf, diff, EdgeIndex, ExPoly, flat, inter, Nearest, offset, Path, Paths, Pt, SCALE, simplifyClosed, toExPolys, U, union } from './geom';
 import { orderPaths, solidFill, sparseFill } from './infill';
 import { MotionModel } from './motion';
 import { gapLayers, Island, LayerGrid, SlicedObject } from './regions';
-import { closest, rotateTo, SeamTracker } from './seam';
+import { closest, rotateTo, SeamTracker, turn } from './seam';
 import { Filament, Printer, Process } from './settings';
 import { bridgeAngle, SupportLayer } from './supports';
 import { Comb } from './travel';
@@ -135,6 +135,13 @@ export interface GenOutput {
 /** What to do with a path besides its geometry. */
 interface Style { feat: Feat; speed: number; accel: number; flow: number; slow: boolean }
 
+/** Filament to flush when one follows another, mm³: dark into light takes the most, light into dark very little. */
+export function purgeVolume(from: Filament, to: Filament, P: Pick<Process, 'primeVolume' | 'primeByColor'>): number {
+  if (!P.primeByColor || from.material !== to.material) return P.primeVolume;
+  const rgb = (c: string): number[] => [1, 3, 5].map((k) => (parseInt(c.slice(k, k + 2), 16) || 0) / 255), a = rgb(from.color), b = rgb(to.color), light = (c: number[]): number => 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+  const apart = Math.min(1, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 1.3), need = Math.max(light(b) - light(a), apart * light(b), 0);
+  return P.primeVolume * Math.min(1, 0.3 + 0.75 * need);
+}
 export function generate(inp: GenInput): GenOutput { return new GcodeWriter(inp).run(); }
 
 class GcodeWriter {
@@ -167,6 +174,8 @@ class GcodeWriter {
   private only: Int16Array;
   /** filaments and machine before a calibration test changes them by height */
   private F0: Filament[]; private M0: Printer; private tune: Tune[]; private tuned: Tune | null = null;
+  /** rows of the tower each filament change of a layer fills */
+  private purges: number[][] = [];
   private rings: (Path | null)[] = []; private broken = 0;
 
   private out: string[] = [];
@@ -200,7 +209,7 @@ class GcodeWriter {
     const foot = union(inp.objects.flatMap((o, k) => [...(o.layers[0]?.outline ?? []), ...(inp.supports[k][0]?.base ?? []), ...(inp.supports[k][0]?.iface ?? [])]));
     const reach = union(foot, inp.objects.flatMap((o, k) => [o.layers.flatMap((l) => l.outline).flat(), (inp.supports[k] ?? []).flatMap((s) => s.base).flat()].filter((q) => q.length > 2).map(convexHull)));
     // Purging onto a tower pays off when filaments alternate; a change that lasts is flushed by the printer's own macro.
-    const tower = P.primeTower && plan.maxChanges > 0 && plan.order.some((l) => l.length > 1) ? planTower(plan.maxChanges, reach, M, P, U(P.lineWidth)) : null;
+    const tower = P.primeTower && plan.maxChanges > 0 && plan.order.some((l) => l.length > 1) ? planTower(Math.max(...this.purges.map((l) => l.reduce((a, b) => a + b, 0))), reach, M, P, U(P.lineWidth)) : null;
     const all = tower ? union(foot, [rectPath(tower.x, tower.y, tower.x + tower.w, tower.y + tower.d)]) : foot;
     const brim = P.adhesion === 'brim' && foot.length ? brimLoops(foot, P, w1) : P.adhesion === 'ears' && foot.length ? earLoops(foot, P, w1) : [];
     const skirt = P.adhesion === 'skirt' && all.length ? skirtLoops(all, P, w1) : [];
@@ -246,6 +255,7 @@ class GcodeWriter {
       if (!l.length) l.push(cur);
       const seq = l.includes(cur) ? [cur, ...l.filter((t) => t !== cur)] : l;
       const c = seq.length - (seq[0] === cur ? 1 : 0);
+      this.purges.push(seq.flatMap((t, q) => { const from = q ? seq[q - 1] : cur; return t === from ? [] : [purgeRows(purgeVolume(this.F[from], this.F[t], P), inp.grid.height[i], P, U(P.lineWidth))]; }));
       if (c) last = i;
       changes += c; maxChanges = Math.max(maxChanges, c);
       cur = seq[seq.length - 1];
@@ -285,12 +295,12 @@ class GcodeWriter {
         if (tower && slots) this.towerPrime(tower, slotAt++);
       } else if (q === 0 && tower && slots) {
         // The filament already loaded prints the tower's shell and the strips nobody needs.
-        this.towerShell(tower, slots, slots - (tools.length - 1));
+        this.towerShell(tower);
       }
       if (q === 0) {
         if (i === 0 && brim.length) this.loops(brim, Feat.Brim, U(P.firstLayerWidth), P.speedFirst);
         if (i < Math.max(1, P.skirtHeight) && skirt.length) this.loops(skirt, Feat.Skirt, U(i ? P.lineWidth : P.firstLayerWidth), i ? P.speedInner * 0.6 : P.speedFirst);
-        if (tower && slots && t !== startTool) this.towerShell(tower, slots, slots - tools.length);
+        if (tower && slots && t !== startTool) this.towerShell(tower);
       }
       // Objects, nearest first.
       const todo = new Set(inp.objects.map((_, k) => k));
@@ -438,6 +448,8 @@ class GcodeWriter {
       const isOuter = l.depth === 0;
       const spot = isOuter ? this.seams[k].pick(l.pts, l.hole, P.seam, this.pos, inp.objects[k].seam?.[i], inp.objects[k].noSeam?.[i]) : closest(l.pts, this.pos);
       const r = rotateTo(l.pts, l.ws, spot), rough = isOuter && !first && (P.fuzzy === 'all' || (P.fuzzy === 'outside' && !l.hole)) ? this.fuzz(r.pts, r.ws) : r;
+      const ramp = isOuter && !first && rough === r ? this.rampOf(r.pts) : 0;
+      if (ramp) this.scarf(r.pts, r.ws ?? l.w, outer, comb, below, ramp); else
       this.wall(rough.pts, rough.ws ?? l.w, isOuter ? outer : inner, comb, below, isOuter);
     };
     while (stacks.length) {
@@ -623,25 +635,25 @@ class GcodeWriter {
     for (const l of ls) { const r = rotateTo(l, undefined, closest(l, this.pos)); this.wall(r.pts, w, st, null, null, false); }
   }
 
-  /** Purge strip for one tool change: exactly primeVolume of the new filament. */
+  /** Purge strip for one tool change, just deep enough for the volume this pair of colours needs. */
   private towerPrime(t: Tower, slot: number): void {
     const { P } = this;
-    const w = U(P.lineWidth), y0 = t.y + w + slot * t.slot;
+    const w = U(P.lineWidth), rows = this.purges[this.i] ?? [], y0 = t.y + w + rows.slice(0, slot).reduce((a, b) => a + b, 0) * w, deep = (rows[slot] ?? 2) * w;
     const st: Style = { feat: Feat.Prime, speed: this.i ? P.speedInner * 0.5 : P.speedFirst, accel: this.i ? P.accelPrint : P.accelFirst, flow: 1, slow: false };
-    const f = solidFill([rectPath(t.x + w * 1.5, y0 + w / 2, t.x + t.w - w * 1.5, y0 + t.slot - w / 2)], { angle: 0, width: w, monotonic: false, from: this.pos });
+    const f = solidFill([rectPath(t.x + w * 1.5, y0 + w / 2, t.x + t.w - w * 1.5, y0 + deep - w / 2)], { angle: 0, width: w, monotonic: false, from: this.pos });
     this.paths(f.paths, f.width, st, null);
   }
   /** Tower walls plus sparse filling for strips without a purge on this layer. */
-  private towerShell(t: Tower, slots: number, unused: number): void {
+  private towerShell(t: Tower): void {
     const { P } = this;
     const first = this.i === 0, w = U(P.lineWidth);
     const st: Style = { feat: Feat.Prime, speed: first ? P.speedFirst : P.speedInner * 0.5, accel: first ? P.accelFirst : P.accelPrint, flow: 1, slow: false };
-    const box = [rectPath(t.x, t.y, t.x + t.w, t.y + t.slot * slots + 2 * w)];
+    const box = [rectPath(t.x, t.y, t.x + t.w, t.y + t.d)];
     if (first) this.loops(Array.from({ length: 6 }, (_, k) => offset(box, w * (5.5 - k), 'round')).flat(), Feat.Prime, w, P.speedFirst);
     this.loops(offset(box, -w / 2), Feat.Prime, w, st.speed);
-    if (unused > 0) {
-      const y0 = t.y + w + (slots - unused) * t.slot;
-      const area = [rectPath(t.x + w * 1.5, y0 + w / 2, t.x + t.w - w * 1.5, t.y + w + slots * t.slot - w / 2)];
+    const used = (this.purges[this.i] ?? []).reduce((a, b) => a + b, 0) * w, y0 = t.y + w + used, y1 = t.y + t.d - w;
+    if (y1 - y0 > w * 1.5) {
+      const area = [rectPath(t.x + w * 1.5, y0 + w / 2, t.x + t.w - w * 1.5, y1 - w / 2)];
       this.paths(orderPaths(sparseFill(area, { pattern: 'grid', density: first ? 0.6 : 0.2, width: w, angle: Math.PI / 4, layer: this.i, z: 0, origin: { x: t.x, y: t.y }, maxLink: U(20) }), this.pos), w, st, null);
     }
   }
@@ -695,6 +707,56 @@ class GcodeWriter {
     }
     // Wipe forward over the loop's own beginning.
     this.trail = [this.pos, ...pts.slice(1), pts[0]];
+  }
+
+  /** How long the ramps of a scarf seam may be on this loop; 0 = a plain seam. */
+  private rampOf(pts: Path): number {
+    const { P } = this;
+    if (P.scarf === 'off' || (P.scarf === 'smooth' && Math.abs(turn(pts, 0)) > 0.5)) return 0;
+    const all = pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + Math.hypot(q.x - p.x, q.y - p.y); }, 0), len = Math.min(U(P.scarfLength), all * 0.45);
+    return len > U(2) ? len : 0;
+  }
+  /**
+   * Scarf seam: the wall begins as a wedge that climbs from the layer below to full height, and
+   * ends by running over that wedge while it fades out. So there is no spot where a bead stops.
+   */
+  private scarf(pts: Path, w: number | number[], st: Style, comb: Comb | null, below: EdgeIndex | null, len: number): void {
+    const n = pts.length, parts = Math.max(4, Math.min(24, Math.round(len / U(1)))), ws = (i: number): number => (typeof w === 'number' ? w : w[i % n]);
+    // the ramp, cut into short pieces
+    const ramp: { p: Pt; w: number; s: number }[] = [{ p: pts[0], w: ws(0), s: 0 }], rest: { p: Pt; w: number }[] = [];
+    let at = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], l = Math.hypot(b.x - a.x, b.y - a.y), on = (t: number): Pt => ({ x: Math.round(a.x + (b.x - a.x) * t), y: Math.round(a.y + (b.y - a.y) * t) });
+      if (at < len && l > 0) {
+        const end = Math.min(len, at + l), k = Math.max(1, Math.ceil(((end - at) / len) * parts));
+        for (let q = 1; q <= k; q++) { const d = at + ((end - at) * q) / k, t = (d - at) / l; ramp.push({ p: t > 0.9999 ? b : on(t), w: ws(i) + (ws(i + 1) - ws(i)) * t, s: d / len }); }
+        if (end < at + l - 1) rest.push({ p: b, w: ws(i + 1) });
+      } else rest.push({ p: b, w: ws(i + 1) });
+      at += l;
+    }
+    this.goTo(pts[0], comb);
+    this.text(';SEAM');
+    const low = 0.15, z1 = this.zTop, z0 = z1 - this.h;
+    this.moveZ(z0 + this.h * low);
+    this.begin(st.feat, ws(0));
+    for (let i = 1; i < ramp.length; i++) { const s = low + (1 - low) * ramp[i].s, m = low + ((1 - low) * (ramp[i].s + ramp[i - 1].s)) / 2; this.z = z0 + this.h * s; this.bead(ramp[i].p, (ramp[i].w + ramp[i - 1].w) / 2, { ...st, flow: st.flow * m }, 0); }
+    this.z = z1;
+    let prev = ramp[ramp.length - 1].w;
+    for (const r of rest) {
+      const a = this.pos, over: Style = { ...st, feat: Feat.Overhang, speed: Math.min(st.speed, this.P.speedOverhang), slow: false }, l = Math.hypot(r.p.x - a.x, r.p.y - a.y), W = (prev + r.w) / 2;
+      let t0 = 0;
+      for (const t1 of below ? [...below.crossings(a.x, a.y, r.p.x, r.p.y).map((h) => h.t), 1] : [1]) {
+        if ((t1 - t0) * l < U(0.05) && t1 < 1) continue;
+        const m = (t0 + t1) / 2, hang = !!below && !below.contains(a.x + (r.p.x - a.x) * m, a.y + (r.p.y - a.y) * m), q = hang ? over : st;
+        this.begin(q.feat, W);
+        this.bead(t1 === 1 ? r.p : { x: Math.round(a.x + (r.p.x - a.x) * t1), y: Math.round(a.y + (r.p.y - a.y) * t1) }, W, q, 0);
+        t0 = t1;
+      }
+      prev = r.w;
+    }
+    this.begin(st.feat, ws(0));
+    for (let i = 1; i < ramp.length; i++) this.bead(ramp[i].p, (ramp[i].w + ramp[i - 1].w) / 2, { ...st, flow: st.flow * (1 - low) * (1 - (ramp[i].s + ramp[i - 1].s) / 2) }, 0);
+    this.trail = [this.pos, ...ramp.slice().reverse().map((r) => r.p)];
   }
 
   /** Announce a feature change (comment tags let any G-code viewer colour the file). */

@@ -58,6 +58,8 @@ export interface SceneObject {
   sample?: string;
   /** texts on this object that can still be edited */
   texts?: TextConfig[];
+  /** other settings between two heights above the plate */
+  bands?: import('../engine/regions').Band[];
   /** a calibration print: what its steps stand for */
   test?: import('./calib').PrintTest;
   /** plugs for the drain holes of this object */
@@ -78,7 +80,7 @@ export interface Result {
   printer: Printer; filaments: Filament[]; process: Process | null;
 }
 export type Mode = 'prepare' | 'preview';
-export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text' | 'hollow';
+export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text' | 'hollow' | 'measure';
 export type FaceMode = 'pull' | 'move' | 'tilt' | 'size';
 /** What the push/pull panel needs to know about the selected face. All lengths in mm. */
 export interface FaceInfo {
@@ -99,7 +101,7 @@ export interface FaceInfo {
 /** Lengthen and Cut share one plane. Positions are measured along its arrow from the near end of the object. */
 export type PlaneAxis = 'x' | 'y' | 'z' | 'face';
 export interface PlaneInfo { at: number; length: number; /** lean away from the chosen direction, degrees */ lean: [number, number] }
-export interface CutOptions { keep: 'both' | 'far' | 'near'; /** stand every piece on its cut face */ stand: boolean; pins: boolean; count: number; dia: number; /** pin hole is wider by this much */ gap: number }
+export interface CutOptions { keep: 'both' | 'far' | 'near'; /** stand every piece on its cut face */ stand: boolean; pins: boolean; /** sliding dovetails in place of loose pins */ dove: boolean; count: number; dia: number; /** pin hole is wider by this much */ gap: number }
 export type Shape = 'screw' | 'circle' | 'rect' | 'hex' | 'slot' | 'picture';
 /** Settings of the Detail tool: a shape, and what it does to the surface it is put on. */
 export interface Detail {
@@ -117,7 +119,15 @@ export type ColorBy = 'feature' | 'layertime' | 'speed' | 'flow' | 'width' | 'fa
 export interface Toast { id: number; kind: 'info' | 'good' | 'warn' | 'bad'; text: string }
 
 export interface Snap { objects: SceneObject[]; selected: string[]; /** only on steps that changed these */ filaments?: Filament[]; process?: Process }
+/** One plate of the project. */
+export interface Plate { id: string; objects: SceneObject[]; events: LayerEvent[]; past: Snap[]; future: Snap[] }
+/** A measured point, on the bed. */
+export interface MeasureSpot { o: string; at: number[]; /** away from the surface */ out: number[]; snap: 'corner' | 'edge' | null; flat: boolean; dia?: number; hole?: boolean; thick?: number }
 export interface State {
+  /** all plates; what is on the one in view is in `objects` and `events`, its entry here is out of date */
+  plates: Plate[]; plate: number;
+  /** one or two points of the Measure tool */
+  measure: MeasureSpot[];
   objects: SceneObject[];
   selected: string[];
   /** one piece of the selected object; read it with pickedPart(), which knows when it no longer applies */
@@ -204,6 +214,7 @@ export const persistable = (s: State): Saved => ({ printer: s.printer, filaments
 function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.getItem(KEY) ?? 'null')); } catch { return {}; } }
 
 export const useApp = create<State>()(() => ({
+  plates: [{ id: 'b0', objects: [], events: [], past: [], future: [] }], plate: 0, measure: [],
   objects: [], selected: [], part: null, clicks: 0, past: [], future: [],
   ...defaults(), myPrinters: [], myFilaments: [], myProcesses: [],
   mode: 'prepare', tool: 'move', menu: false, side: 'plate', sidebar: typeof window === 'undefined' || window.innerWidth >= 1024, tab: 'process', slotTab: 0, basic: true,
@@ -211,7 +222,7 @@ export const useApp = create<State>()(() => ({
   sending: false, brush: { what: 'color', mark: 1, slot: 1, kind: 'fill', radius: 3, angle: 25 },
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
   edge: { kind: 'round', size: 2, corners: false, info: null },
-  plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, count: 2, dia: 5, gap: 0.2 },
+  plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, dove: false, count: 2, dia: 5, gap: 0.2 },
   detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, hollow: { scope: 'all', wall: 2, xray: true, clear: true, holes: false, dia: 4, shape: 'round', where: 'low', count: 1, plugs: false, gap: 0.15, spots: [] }, textKind: 'add', textWipe: false, text: null,
   events: [], job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
@@ -309,7 +320,8 @@ function tidy(): void {
   queueMicrotask(() => {
     tidying = false;
     const s = get();
-    prune(new Set(geosOf([...s.objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...(typing.hold ? shown : []), ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)])));
+    const rest = s.plates.filter((_, i) => i !== s.plate).flatMap((p) => [p.objects, ...p.past.map((q) => q.objects), ...p.future.map((q) => q.objects)]).flat();
+    prune(new Set(geosOf([...s.objects, ...(typing.hold?.() ?? [])])), new Set(geosOf([...rest, ...(typing.hold ? shown : []), ...s.past.flatMap((p) => p.objects), ...s.future.flatMap((p) => p.objects)])));
   });
 }
 /** Undo steps to keep: as many as fit in 8 million triangles (3 on phones) besides those on the plate. Meshes nobody needs any more are let go. */

@@ -116,7 +116,7 @@ const near = (l: Pt[], p: Pt, r: number): boolean => l.some((q) => Math.abs(q.x 
 const hidden = (t: number): number => (t < 0 ? -t * 1.4 : t);
 
 /** Turning angle at vertex i measured over ~0.4 mm on both sides. Positive = convex (solid on the left). */
-function turn(loop: Path, i: number): number {
+export function turn(loop: Path, i: number): number {
   const n = loop.length, need = U(0.4), c = loop[i];
   let a = loop[(i + n - 1) % n], b = loop[(i + 1) % n];
   for (let k = 2; k < n && Math.hypot(a.x - c.x, a.y - c.y) < need; k++) a = loop[(i + n - k) % n];

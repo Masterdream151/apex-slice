@@ -78,19 +78,20 @@ export function convexHull(pts: Path): Path {
   return half(s).concat(half(s.slice().reverse()));
 }
 
-export interface Tower { x: number; y: number; w: number; d: number; slot: number }
+export interface Tower { x: number; y: number; w: number; d: number }
+/** Rows of bead a purge of `volume` mm³ needs in a layer of height `h`. */
+export const purgeRows = (volume: number, h: number, p: Process, w: number): number => Math.max(2, Math.ceil((volume / h) * SCALE * SCALE / ((U(p.primeWidth) - 2 * w) * w)));
 
 /**
  * Prime tower footprint. Each tool change owns one strip of the tower; the strip must hold
  * primeVolume = strip area × layer height, which fixes its depth.
  */
-export function planTower(changes: number, foot: Paths, printer: Printer, p: Process, w: number): Tower | null {
-  if (!changes) return null;
-  const W = U(p.primeWidth), inner = W - 2 * w;
-  const rows = Math.max(2, Math.ceil((p.primeVolume / (p.adaptive ? Math.min(p.layerMin, p.layerMax) : p.layerHeight)) * SCALE * SCALE / (inner * w)));
-  const slot = rows * w, d = changes * slot + 2 * w;
+export function planTower(rows: number, foot: Paths, printer: Printer, p: Process, w: number): Tower | null {
+  if (!rows) return null;
+  const W = U(p.primeWidth);
+  const d = rows * w + 2 * w;
   const bedX = U(printer.bedX), bedY = U(printer.bedY), m = U(8);
-  if (p.primeX >= 0 && p.primeY >= 0) return { x: U(p.primeX) - W / 2, y: U(p.primeY) - d / 2, w: W, d, slot };
+  if (p.primeX >= 0 && p.primeY >= 0) return { x: U(p.primeX) - W / 2, y: U(p.primeY) - d / 2, w: W, d };
   // Automatic: slide around the parts' bounding box and take the closest free, on-bed spot.
   const b = foot.length ? boxOf(foot) : { x0: bedX / 2, y0: bedY / 2, x1: bedX / 2, y1: bedY / 2 };
   const gap = U(10);
@@ -105,8 +106,8 @@ export function planTower(changes: number, foot: Paths, printer: Printer, p: Pro
     const box = { x0: x - gap / 2, y0: y - gap / 2, x1: x + W + gap / 2, y1: y + d + gap / 2 };
     return !foot.some((q) => area(q) > 0 && boxesTouch(boxPath(q), box));
   };
-  for (const [x, y] of cand) if (free(x, y)) return { x: Math.round(x), y: Math.round(y), w: W, d, slot };
-  return { x: Math.round(Math.max(m, bedX - W - m)), y: Math.round(Math.max(m, bedY - d - m)), w: W, d, slot };
+  for (const [x, y] of cand) if (free(x, y)) return { x: Math.round(x), y: Math.round(y), w: W, d };
+  return { x: Math.round(Math.max(m, bedX - W - m)), y: Math.round(Math.max(m, bedY - d - m)), w: W, d };
 }
 export const rectPath = (x0: number, y0: number, x1: number, y1: number): Path => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 export { areaOf };

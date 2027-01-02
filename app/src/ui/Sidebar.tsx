@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { deletePreset, exportProfile, importFiles, savePreset } from '../app/actions';
 import { fitSlots, get, patchFilament, patchPrinter, patchProcess, set, useApp } from '../app/store';
 import { FILAMENTS, Filament, Printer, PRINTERS, Process, PROCESSES } from '../engine/settings';
+import { BRAND_NAMES } from '../engine/brands';
 import { MAKERS } from '../engine/printers';
 import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Select, Swatch, Toggle } from './bits';
 import { Field, FILAMENT_SECTIONS, PRINTER_SECTIONS, PROCESS_SECTIONS, Section } from './schema';
@@ -58,7 +59,7 @@ function Presets({ tab }: { tab: 'process' | 'filament' | 'printer' }) {
     else if (tab === 'printer') { set({ printer: { ...(p as Printer) }, stale: true }); fitSlots(); }
     else patchFilament(s.slotTab, { ...(p as Filament), color: s.filaments[s.slotTab].color });
   };
-  const groups = tab === 'printer' ? [...built.reduce((m, p) => { const g = /^Bambu/.test(p.name) ? 'Bambu Lab' : p.name.split(' ')[0]; return m.set(g, [...(m.get(g) ?? []), p]); }, new Map<string, typeof built>())] : [['Built-in', built] as const];
+  const groups = tab !== 'process' ? [...built.reduce((m, p) => { const g = BRAND_NAMES.find((b) => p.name.startsWith(b)) ?? (tab === 'filament' ? 'Generic' : p.name.split(' ')[0]); return m.set(g, [...(m.get(g) ?? []), p]); }, new Map<string, typeof built>())] : [['Built-in', built] as const];
   const isMine = mine.some((p) => p.id === cur.id);
   return (
     <div className="p-2.5">

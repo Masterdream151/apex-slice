@@ -190,7 +190,7 @@ export class PlaneTool implements Tool3D {
     if (!o) return;
     const { n, d } = this.local(), N = this.N.clone(), up = Math.abs(N.z) > 0.7, names: [string, string] = up === N.z > 0 || !up ? (up ? ['bottom', 'top'] : ['1', '2']) : ['top', 'bottom'];
     try {
-      const r = await busy('Cutting', () => divide(o, n, d, c.pins ? { count: c.count, radius: c.dia / 2, depth: Math.max(4, c.dia * 1.4), clearance: c.gap / 2 } : undefined, names));
+      const r = await busy('Cutting', () => divide(o, n, d, c.pins ? { count: c.count, radius: c.dia / 2, depth: c.dove ? c.dia * 0.6 : Math.max(4, c.dia * 1.4), clearance: c.gap / 2, dove: c.dove } : undefined, names));
       let near = c.keep !== 'far' ? r.near : null, far = c.keep !== 'near' ? r.far : null;
       const down = new THREE.Vector3(0, 0, -1);
       if (c.stand && near) near = turned(near, N, down);
@@ -205,7 +205,8 @@ export class PlaneTool implements Tool3D {
       edit([...rest.slice(0, i), ...pieces, ...rest.slice(i)], pieces.map((q) => q.id));
       set({ tool: 'move' });
       if (made.length > 1) hooks.fit?.();
-      if (c.pins && !r.pins) toast('The cut surface is too narrow for pins of this size, so none were made.', 'warn');
+      if (c.pins && c.dove) toast(r.doves ? `${r.doves > 1 ? `${r.doves} dovetails` : 'A dovetail'} made. Slide the halves together ${up ? 'from the side' : 'from above'}.` : 'The cut is too narrow for dovetails of this width, so none were made.', r.doves ? 'good' : 'warn', 6000);
+      else if (c.pins && !r.pins) toast('The cut surface is too narrow for pins of this size, so none were made.', 'warn');
       if (full) toast('There was no free spot for every piece. Arrange the plate or move them by hand.', 'warn');
     } catch (e) { this.o = o; toast((e as Error).message, 'bad', 7000); }
   }

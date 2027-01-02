@@ -6,6 +6,7 @@ import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { addSample, addTest, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
 import { BASICS } from '../app/basics';
+import { PlateRow } from './Extra';
 import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
 import { removeText } from '../app/text';
@@ -67,7 +68,7 @@ export function App() {
           <Viewport stage={stage} phone={phone} />
           <Overlays phone={phone} stage={stage} open={openAny} />
           <InlineTextEditor phone={phone} />
-          {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL or 3MF, several at once is fine</span></p></div>}
+          {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL, 3MF or STEP, several at once is fine</span></p></div>}
           {sending && <SendDialog />}
           <Toasts phone={phone} />
         </main>
@@ -79,8 +80,8 @@ export function App() {
           </>
         )}
       </div>
-      <input ref={picker} type="file" multiple hidden aria-label="Import 3D files" accept={coarse ? undefined : '.stl,.3mf'} onChange={(e) => { if (e.target.files) take(Array.from(e.target.files)); e.target.value = ''; }} />
-      <input ref={any} type="file" multiple hidden aria-label="Open a file" accept={coarse ? undefined : '.stl,.3mf,.obj,.gcode,.gco,.json,.ttf,.otf,.zip'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
+      <input ref={picker} type="file" multiple hidden aria-label="Import 3D files" accept={coarse ? undefined : '.stl,.3mf,.step,.stp'} onChange={(e) => { if (e.target.files) take(Array.from(e.target.files)); e.target.value = ''; }} />
+      <input ref={any} type="file" multiple hidden aria-label="Open a file" accept={coarse ? undefined : '.stl,.3mf,.step,.stp,.iges,.igs,.obj,.gcode,.gco,.json,.ttf,.otf,.zip'} onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
       {intro && <Welcome first={intro === 'first'} close={() => setIntro(null)} pick={() => { fromIntro.current = intro === 'first'; open(); }} />}
       <span className="sr-only" aria-live="polite">{mode === 'preview' ? 'Preview' : 'Prepare'} view</span>
     </div>
@@ -99,14 +100,14 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
       {!phone && <span className="flex items-center gap-2.5"><Logo /><h1 className="text-[19px] font-semibold tracking-[-0.01em] max-[1023px]:sr-only">ApexSlice</h1></span>}
       <div className={cx('flex items-center', phone ? 'gap-1' : 'ml-3 gap-1.5')}>
         <span className="flex">
-          <Button onClick={open} title="Import STL or 3MF files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} />Import 3D</Button>
+          <Button onClick={open} title="Import STL, 3MF or STEP files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} />Import 3D</Button>
           {!phone && (
             <Menu width={272} trigger={(o, t) => <button type="button" aria-label="Import options" aria-expanded={o} onClick={t} className="grid h-8 w-7 place-items-center rounded-r-md border border-l-0 border-cyan/45 bg-cyan/10 text-cyan hover:bg-cyan/20 pointer-coarse:h-11 pointer-coarse:w-9"><ChevronDown size={14} /></button>}>
               {(close) => (
                 <>
                   <button type="button" role="menuitemcheckbox" aria-checked={drop} onClick={() => set({ autoDrop: !drop })} className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-raise pointer-coarse:py-2.5"><span className="w-[15px] shrink-0 text-cyan">{drop && <Check size={15} />}</span><span className="min-w-0"><span className="block">Drop to bed</span><span className="block text-[13px] text-faint">{drop ? 'Models land on the plate' : 'Models keep the height in the file'}</span></span></button>
                   <span className="mx-1 my-1 block h-px bg-line" />
-                  <MenuItem icon={<FolderOpen size={15} />} note="OBJ, G-code, profile, fonts" onClick={() => { close(); openAny(); }}>Open another file type</MenuItem>
+                  <MenuItem icon={<FolderOpen size={15} />} note="OBJ, IGES, G-code, profile, fonts" onClick={() => { close(); openAny(); }}>Open another file type</MenuItem>
                 </>
               )}
             </Menu>
@@ -231,7 +232,7 @@ function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObje
       </div>
       {!any && mode === 'prepare' && <Empty open={open} />}
       {phone && !preview && any && <PhoneTools />}
-      <div data-dock className={cx('shrink-0', phone && typing && 'hidden')}><BottomBar phone={phone} /></div>
+      <div data-dock className={cx('flex shrink-0 flex-col gap-2', phone && typing && 'hidden')}><PlateRow /><BottomBar phone={phone} /></div>
     </div>
   );
 }
@@ -268,7 +269,7 @@ function Empty({ open }: { open: () => void }) {
     <div className="absolute inset-0 grid place-items-center p-4 pb-24">
       <div className="card pointer-events-auto w-full max-w-[400px] p-5">
         <h2 className="text-[20px] font-semibold leading-tight">{matchMedia('(pointer: coarse)').matches ? 'Add a model' : 'Drop a model on the plate'}</h2>
-        <p className="mt-1 text-dim">STL, OBJ or 3MF. Nothing leaves this device.</p>
+        <p className="mt-1 text-dim">STL, 3MF, STEP or OBJ. Nothing leaves this device.</p>
         <Button tone="cyan" className="mt-4 w-full" onClick={open}><FolderOpen size={16} />Open a file</Button>
         <p className="mb-1.5 mt-4 text-dim">Or start from a simple shape</p>
         <div className="grid grid-cols-4 gap-1.5"><Basics /></div>
@@ -415,7 +416,7 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
       if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move', menu: false }));
       if (k === 'a') return run(autoArrange);
       if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
-      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text', h: 'hollow' } as const)[k as 'm'];
+      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text', h: 'hollow', d: 'measure' } as const)[k as 'm'];
       if (tool) run(() => set({ tool, selected: s.selected.length || !s.objects.length ? s.selected : [s.objects[0].id] }));
     };
     window.addEventListener('keydown', key);

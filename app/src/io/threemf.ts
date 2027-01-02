@@ -39,7 +39,7 @@ export function projectOf(buf: ArrayBuffer): string | null {
   return f ? strFromU8(f) : null;
 }
 /** Filaments are numbered as the file has them; `colors` gives their colours where it says so. */
-export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedObject[] & { colors?: (string | undefined)[] } {
+export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedObject[] & { colors?: (string | undefined)[]; /** plate each object stands on, where the file says so */ plates?: number[] } {
   let zip: Entry[];
   try { zip = entriesOf(new Uint8Array(buf)); } catch { throw new Error('the 3MF is damaged or was not downloaded completely.'); }
   const entry = (p: string): Entry | undefined => { const n = p.replace(/^\//, '').toLowerCase(); return zip.find((q) => q.name.replace(/^\//, '').toLowerCase() === n); };
@@ -121,7 +121,8 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
       if (text?.trim()) return { text, font, bold: v('bold') === '1' || /bold|black|heavy/i.test(`${font} ${style} ${v('style')} ${v('weight')}`) };
     }
   };
-  const orca = file('Metadata/model_settings.config');
+  const orca = file('Metadata/model_settings.config'), plateOf = new Map<string, number>();
+  if (orca) kids(xml(orca).documentElement, 'plate').forEach((p, i) => { for (const m of kids(p, 'model_instance')) plateOf.set(`${meta(m, 'object_id')}/${meta(m, 'instance_id') ?? 0}`, i); });
   if (orca) for (const o of kids(xml(orca).documentElement, 'object')) {
     const id = o.getAttribute('id')!, n = meta(o, 'name'), t = meta(o, 'extruder');
     if (n) names.set(id, n);
@@ -154,7 +155,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
   const palette: string[] = [], shown: (string | undefined)[] = [];
   const slotOf = (c: string): number => { let i = palette.indexOf(c); if (i < 0) i = palette.push(c) - 1; return Math.min(i, slots - 1); };
 
-  const out: ImportedObject[] & { colors?: (string | undefined)[] } = [];
+  const out: ReturnType<typeof parse3MF> = [], onPlate: number[] = [], seen = new Map<string, number>();
   const build = kids(main.doc.documentElement, 'build')[0];
   const items = build ? kids(build, 'item') : [];
   const roots = items.length ? items.map((i) => ({ path: attr(i, 'path') ?? root, id: i.getAttribute('objectid')!, m: matrix(i.getAttribute('transform')) }))
@@ -188,8 +189,10 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
       parts.push({ name: pn, positions: pos, slot: slot === undefined ? undefined : Math.min(slot, slots - 1), paint, marks: o.mesh.marks, own: partOwn.get(it.id + '/' + id), words: partWords.get(it.id + '/' + id) });
     };
     walk(it.path, it.id, it.m, 0);
-    if (parts.length) out.push({ name: label, parts, own: objOwn.get(it.id) });
+    const nth = seen.get(it.id) ?? 0; seen.set(it.id, nth + 1);
+    if (parts.length) { out.push({ name: label, parts, own: objOwn.get(it.id) }); onPlate.push(plateOf.get(`${it.id}/${nth}`) ?? 0); }
   }
+  if (plateOf.size) out.plates = onPlate;
   if (!out.length) throw new Error('This 3MF contains no printable meshes. If it was saved after slicing, export the project itself instead.');
   // Bambu, Orca and Creality keep one colour per filament, PrusaSlicer one per extruder.
   let listed: unknown;

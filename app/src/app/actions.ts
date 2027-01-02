@@ -4,6 +4,7 @@ import { clock, filamentTotals } from '../engine/pipeline';
 import { Filament, FILAMENTS, mergePrinter, mergeProfile, Printer, Process, PROCESSES } from '../engine/settings';
 import { parseOBJ } from '../io/obj';
 import { parseSTL } from '../io/stl';
+import { parseSTEP } from '../io/step';
 import { parse3MF, projectOf } from '../io/threemf';
 import { ImportedObject } from '../io/types';
 import { OutObject, write3MF, writeSTL } from '../io/write';
@@ -18,6 +19,7 @@ import { keepSkin, skinOf } from './paint';
 import { clonePart, current, mirrorPart, removePart } from './parts';
 import { axis, moveText, scaleText } from './textframe';
 import { savedText, saveFile } from './save';
+import { addPlate, allPlates, goPlate, plateShift } from './plates';
 import { hooks, openGcode } from './slicer';
 import { twin } from './text';
 import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, patchFilament, patchPrinter, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing } from './store';
@@ -87,11 +89,11 @@ export function applyTest(o: SceneObject, v: number): void {
   else if (o.test) { const flow = Math.round(f.flow * v * 10) / 1000; patchFilament(slot, { flow }); toast(`Flow of ${f.name} is now ${Math.round(flow * 1000) / 10} %.`, 'good'); }
 }
 
-type Kind = 'stl' | 'obj' | '3mf' | 'gcode' | 'json';
+type Kind = 'stl' | 'obj' | '3mf' | 'gcode' | 'json' | 'step' | 'iges';
 /** What a file is, by its name, else by its declared type, corrected by its first bytes. */
 function kindOf(f: File, b: Uint8Array): Kind | null {
   const ext = /\.([^.]+)$/.exec(f.name)?.[1].toLowerCase() ?? '', zip = b[0] === 0x50 && b[1] === 0x4b;
-  const k: Kind | null = ext === 'stl' || ext === 'obj' || ext === '3mf' || ext === 'json' ? ext : ['gcode', 'gco', 'g'].includes(ext) ? 'gcode' : /stl/i.test(f.type) ? 'stl' : /3mf/i.test(f.type) ? '3mf' : null;
+  const k: Kind | null = ext === 'stl' || ext === 'obj' || ext === '3mf' || ext === 'json' ? ext : ext === 'step' || ext === 'stp' ? 'step' : ext === 'iges' || ext === 'igs' ? 'iges' : ['gcode', 'gco', 'g'].includes(ext) ? 'gcode' : /stl/i.test(f.type) ? 'stl' : /3mf/i.test(f.type) ? '3mf' : null;
   if (k === 'stl' && zip) return '3mf'; // renamed
   if (k === '3mf' && !zip) throw new Error(b[0] === 0x3c ? 'this is a web page, not a 3MF. The download probably needs a sign-in.' : 'this is not a 3MF file, whatever its name says.');
   if (k === 'stl' && b[0] === 0x3c) throw new Error('this is a web page, not an STL. The download probably needs a sign-in.');
@@ -105,7 +107,7 @@ const apart = (a: string, b: string): number => { const x = rgb(a), y = rgb(b); 
  */
 function matchFilaments(list: ImportedObject[], colors: (string | undefined)[] = []): ImportedObject[] {
   const s = get(), n = Math.max(1, s.printer.slots), fil = s.filaments.slice(), used = new Set<number>(), to = new Map<number, number>(), all = new Set<number>();
-  for (const o of s.objects) for (const p of o.parts) { used.add(Math.min(p.slot, n - 1)); p.paint?.forEach((v) => { if (v) used.add(Math.min(v - 1, n - 1)); }); }
+  for (const o of allPlates(s).flatMap((q) => q.objects)) for (const p of o.parts) { used.add(Math.min(p.slot, n - 1)); p.paint?.forEach((v) => { if (v) used.add(Math.min(v - 1, n - 1)); }); }
   for (const o of list) for (const p of o.parts) { all.add(p.slot ?? 0); p.paint?.forEach((v) => { if (v) all.add(v - 1); }); }
   let changed = false;
   const order = [...all].sort((a, b) => a - b), slots = Array.from({ length: Math.min(n, fil.length) }, (_, i) => i);
@@ -139,11 +141,14 @@ export async function importFiles(files: Iterable<File>): Promise<void> {
       let list: ImportedObject[];
       if (kind === 'stl') list = [parseSTL(buf, name)];
       else if (kind === 'obj') list = [parseOBJ(new TextDecoder().decode(buf), name)];
+      else if (kind === 'step' || kind === 'iges') { const r = await busy(`Reading ${name}`, () => parseSTEP(buf, name, kind === 'iges')); list = r.colors.length ? matchFilaments(r.list, r.colors) : r.list; }
       else if (kind === '3mf') {
         const got = parse3MF(buf, name), plan = projectOf(buf);
         if (plan) { openProject(plan, buf, name); continue; }
         list = matchFilaments(got, got.colors);
-      } else throw new Error('this file type is not supported. Use STL, 3MF, OBJ, G-code or a profile JSON.');
+        const on = got.plates, used = on ? [...new Set(on)].sort((a, b) => a - b) : [];
+        if (on && used.length > 1) { spread(list, on, used); for (const o of list) { names.push(o.name); for (const p of o.parts) { meshes++; count += p.positions.length / 9; } } toast(`${name} has ${used.length} plates. They are at the bottom of the plate view.`, 'info', 6000); continue; }
+      } else throw new Error('this file type is not supported. Use STL, 3MF, STEP, OBJ, G-code or a profile JSON.');
       for (const o of list) addObject(o);
       for (const o of list) { names.push(o.name); for (const p of o.parts) { meshes++; count += p.positions.length / 9; } }
     } catch (e) { const m = e instanceof Error ? e.message : String(e); bad.push(`${f.name}: ${m.replace(/\.$/, '')}.`); }
@@ -153,19 +158,34 @@ export async function importFiles(files: Iterable<File>): Promise<void> {
   if (bad.length) toast(`Could not import ${bad.slice(0, 4).join(' ')}${bad.length > 4 ? ` And ${bad.length - 4} more.` : ''}`, 'bad', 9000 + 1500 * bad.length);
 }
 
+/** Objects of a file with several plates: the first set goes on this plate, every other one on a plate of its own. */
+function spread(list: ImportedObject[], on: number[], used: number[]): void {
+  const first = get().plate;
+  used.forEach((k, i) => { if (i) addPlate(); list.forEach((o, q) => { if (on[q] === k) addObject(o, { select: false }); }); });
+  goPlate(first);
+}
 /** A plate saved by this app: parts return to their places, settings come along. */
 function openProject(plan: string, buf: ArrayBuffer, name: string): void {
-  let saved: Parameters<typeof restore>[0], texts: unknown, hidden: unknown;
-  try { ({ saved, texts, hidden } = JSON.parse(plan)); } catch { saved = undefined; }
+  let saved: Parameters<typeof restore>[0], texts: unknown, hidden: unknown, bands: unknown, tests: unknown, on: unknown, stops: unknown;
+  try { ({ saved, texts, hidden, bands, tests, on, stops } = JSON.parse(plan)); } catch { saved = undefined; }
+  const at = Array.isArray(on) ? on.map(Number) : [], count = Math.max(1, ...at.map((k) => k + 1));
   if (saved) { const { myPrinters: _a, myFilaments: _b, myProcesses: _c, ...rest } = restore(saved); set({ ...rest, stale: true }); }
   const list = parse3MF(buf, name, Math.max(1, get().printer.slots)).map((src, k): SceneObject => {
-    const { mid } = centre(src);
-    return unpackTexts({ id: uid('o'), name: src.name, own: src.own, parts: src.parts.map((p, i) => { const geo = register(p.positions); return { id: uid('p'), name: p.name, geo, slot: p.slot ?? 0, paint: p.paint, sup: p.marks && { geo, mark: p.marks }, own: p.own, hidden: (Array.isArray(hidden) && Array.isArray(hidden[k]) && hidden[k].includes(i)) || undefined }; }), pos: [mid.x, mid.y, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
+    const { mid } = centre(src), [dx, dy] = plateShift(at[k] ?? 0, count, get().printer.bedX, get().printer.bedY);
+    return unpackTexts({ id: uid('o'), name: src.name, own: src.own, bands: Array.isArray(bands) ? bands[k] ?? undefined : undefined, test: Array.isArray(tests) ? tests[k] ?? undefined : undefined, parts: src.parts.map((p, i) => { const geo = register(p.positions); return { id: uid('p'), name: p.name, geo, slot: p.slot ?? 0, paint: p.paint, sup: p.marks && { geo, mark: p.marks }, own: p.own, hidden: (Array.isArray(hidden) && Array.isArray(hidden[k]) && hidden[k].includes(i)) || undefined }; }), pos: [mid.x - dx, mid.y - dy, mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1] }, Array.isArray(texts) ? texts[k] : null, mid);
   });
-  edit(list, []);
+  if (count > 1) { // a whole project: it replaces everything, plate by plate
+    typing.settle?.();
+    const was = get().plates.some((p, i) => i !== get().plate && p.objects.length);
+    if (was) { for (let i = 0; i < count; i++) { addPlate(); edit(list.filter((_, k) => (at[k] ?? 0) === i), []); } } else {
+      edit(list.filter((_, k) => (at[k] ?? 0) === 0), []);
+      for (let i = 1; i < count; i++) { addPlate(); edit(list.filter((_, k) => at[k] === i), []); if (Array.isArray(stops) && Array.isArray(stops[i])) set({ events: restore({ events: stops[i] }).events ?? [] }); }
+      goPlate(get().plates.length - count);
+    }
+  } else edit(list, []);
   set({ mode: 'prepare', tool: 'move' });
   hooks.fit?.();
-  toast(`Opened ${name}. Undo brings back the previous plate.`, 'good', 4200);
+  toast(`Opened ${name}. ${count > 1 ? `It has ${count} plates.` : 'Undo brings back the previous plate.'}`, 'good', 4200);
 }
 /** An STL knows no parts, so raised text is melted into its host: one closed shell instead of two that overlap. */
 async function fused(o: OutObject, src: SceneObject): Promise<OutObject> {
@@ -209,12 +229,15 @@ export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate
   await typing.finish?.();
   const s = get(), one = kind === 'stl' && what === 'selected' ? current() : null, chosen = what === 'selected' ? s.objects.filter((o) => s.selected.includes(o.id)) : s.objects;
   // An STL holds what would be printed; a project keeps hidden pieces and says that they are hidden.
-  const list = one ? [{ ...one.o, name: one.p.name, parts: [one.p] }] : kind === '3mf' ? chosen : chosen.filter((o) => o.parts.some((p) => !p.hidden)).map((o) => ({ ...o, parts: shownParts(o) }));
+  const all = kind === '3mf' && what === 'plate' ? allPlates(s) : [], several = all.length > 1 && all.filter((p) => p.objects.length).length > 1;
+  const on = several ? all.flatMap((p, i) => p.objects.map(() => i)) : undefined;
+  const list = several ? all.flatMap((p) => p.objects) : one ? [{ ...one.o, name: one.p.name, parts: [one.p] }] : kind === '3mf' ? chosen : chosen.filter((o) => o.parts.some((p) => !p.hidden)).map((o) => ({ ...o, parts: shownParts(o) }));
   if (!list.length) { toast(chosen.length ? 'Every piece is hidden. Show at least one to save it.' : 'There is nothing to save yet.', 'info'); return; }
   const name = safeName(list.length > 1 ? `${list[0].name} +${list.length - 1}` : list[0].name);
   const data = await busy('Preparing the file', async () => {
     await new Promise((r) => setTimeout(r, 30)); // let the interface show it
-    if (kind === '3mf') return write3MF(outgoing(list, true), s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
+    const out3 = kind === '3mf' ? outgoing(list, true).map((o, k): OutObject => { if (!on) return o; const m = Array.from(o.matrix), [dx, dy] = plateShift(on[k], all.length, s.printer.bedX, s.printer.bedY); m[12] += dx; m[13] += dy; return { ...o, matrix: m, plate: on[k] }; }) : [];
+    if (kind === '3mf') return write3MF(out3, s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), on, stops: several ? all.map((p) => p.events) : undefined, bands: list.map((o) => o.bands ?? null), tests: list.map((o) => o.test ?? null), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
     const out = await Promise.all(outgoing(list).map((o, i) => fused(o, list[i])));
     // Around the origin and standing on Z = 0, as other programs expect.
     const b = new THREE.Box3(), c = new THREE.Vector3();

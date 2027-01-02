@@ -14,7 +14,7 @@ export interface Soup { positions: Float32Array; /** filament slot + 1 per trian
 /** Outlines in a plane, extruded from z0 to z1 along the plane's normal. Holes wind clockwise. */
 export interface Prism { loops: [number, number][][]; /** column-major 4 × 4 matrix: plane → part */ frame: number[]; z0: number; z1: number; /** scale of the outline at z1, for cones */ top?: number; paint?: number; /** treat overlapping outlines like printed text: inside an odd number of loops = solid */ evenOdd?: boolean }
 export type Tool = Prism | (Soup & { slot?: number });
-export interface Pins { count: number; radius: number; depth: number; clearance: number }
+export interface Pins { count: number; radius: number; depth: number; clearance: number; /** tongues that slide in sideways instead of round pins; `radius` is then half their width */ dove?: boolean }
 
 export type SolidJob =
   /** add to or remove from a body; `inlay` also returns the part of the tool that lies inside */
@@ -25,7 +25,7 @@ export type SolidJob =
   | { op: 'stretch'; base: Soup; normal: V3; offset: number; by: number }
   /** take the inside out of a group of bodies as if they were one; `keep` bodies count as solid but are left alone. `up` points away from the bed. */
   | { op: 'hollow'; bodies: (Soup & { keep?: boolean })[]; wall: number; up: V3; drain?: Drain };
-export interface SolidResult { parts: Soup[]; /** centres of alignment pins, for the loose pins */ pins?: { at: V3; radius: number; length: number }[]; repaired: number; /** hollow: what came out, and which triangles of each part are new */ hollow?: HollowInfo; inner?: Uint8Array[] }
+export interface SolidResult { parts: Soup[]; /** dovetails that were made */ doves?: number; /** centres of alignment pins, for the loose pins */ pins?: { at: V3; radius: number; length: number }[]; repaired: number; /** hollow: what came out, and which triangles of each part are new */ hollow?: HollowInfo; inner?: Uint8Array[] }
 
 const isPrism = (t: Tool): t is Prism => 'loops' in t;
 
@@ -118,7 +118,23 @@ export function solve(M: ManifoldToplevel, job: SolidJob): SolidResult {
       let [a, b] = base.splitByPlane(job.normal, job.offset).map(keep);
       if (a.isEmpty() || b.isEmpty()) throw new Error('The cut does not pass through the part.');
       const pins: SolidResult['pins'] = [];
-      if (job.pins && job.pins.count > 0) {
+      if (job.pins?.dove) {
+        // Tongues on the near half, grooves in the far one. They run along the y axis of the cut, which points up wherever it can.
+        const f = frameOf(job.normal, job.offset), flat = keep(keep(base.transform(invert(f) as never)).slice(0)), box = flat.bounds(), { radius: r, depth, clearance: c, count } = job.pins;
+        const span = box.max[0] - box.min[0], long = box.max[1] - box.min[1], flare = depth * 0.32, tall = long + 4, mid = (box.min[1] + box.max[1]) / 2, tongues: Manifold[] = [], grooves: Manifold[] = [];
+        /** trapezoid standing on the cut, narrow at the foot, pulled along y */
+        const wedge = (x: number, grow: number): Manifold => {
+          const foot = r - flare / 2, k = flare / depth, z1 = depth + grow, at = (z: number): number => foot + k * z + grow * Math.hypot(1, k), cs = keep(new M.CrossSection([[[-at(-0.01), -0.01], [at(-0.01), -0.01], [at(z1), z1], [-at(z1), z1]]]));
+          return keep(keep(keep(M.Manifold.extrude(cs, tall)).transform([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, x, mid + tall / 2, 0, 1] as never)).transform(f as never));
+        };
+        const n = Math.max(1, Math.min(count, Math.floor(span / (r * 2 + flare + 3))));
+        if (span > r * 2 + flare + 2) for (let k = 0; k < n; k++) { const x = box.min[0] + (span * (k + 0.5)) / n; tongues.push(wedge(x, 0)); grooves.push(wedge(x, c)); }
+        if (tongues.length) {
+          const t = keep(join(tongues).intersect(a)), g = join(grooves), far = keep(a.subtract(g));
+          if (!t.isEmpty() && !far.isEmpty()) { b = keep(b.add(t)); a = far; }
+          return { parts: [out(a), out(b)], pins, repaired, doves: t.isEmpty() ? 0 : tongues.length };
+        }
+      } else if (job.pins && job.pins.count > 0) {
         const f = frameOf(job.normal, job.offset), inv = invert(f), flat = keep(keep(base.transform(inv as never)).slice(0));
         const { radius: r, depth, clearance, count } = job.pins, room = keep(flat.offset(-(r + clearance + 1.2)));
         const spots = pinSpots(room.toPolygons() as [number, number][][], count);

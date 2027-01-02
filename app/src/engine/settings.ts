@@ -9,6 +9,7 @@
  * Units: mm, mm/s, mm/s², °C, %, degrees unless a comment says otherwise.
  */
 import type { Pattern } from './infill';
+import { brands } from './brands';
 import { MAKERS } from './printers';
 
 export type Flavor = 'klipper' | 'marlin';
@@ -142,6 +143,8 @@ export interface Process {
   skinOverlap: number;
   /** plastic per line, % of what the filament's flow says */
   flowRatio: number;
+  /** start and end of the outer wall overlap as two ramps instead of meeting in one spot */
+  scarf: 'off' | 'smooth' | 'all'; scarfLength: number;
   /** solid skin where two filaments meet inside a part */
   interfaceShells: boolean;
 
@@ -188,6 +191,8 @@ export interface Process {
   primeWidth: number;
   /** material purged per change, mm³ */
   primeVolume: number;
+  /** purge less when the next colour hides the last one; primeVolume is then the most */
+  primeByColor: boolean;
   /** tower centre; -1 = automatic */
   primeX: number; primeY: number;
 
@@ -346,7 +351,7 @@ const PLA: Filament = {
   tempFirst: 220, temp: 220, bedFirst: 55, bed: 55, chamber: 0, maxFlow: 18, pressureAdvance: 0.04,
   fanMin: 60, fanMax: 100, fanBridge: 100, fanOffLayers: 1, fanFullBelow: 10, fanMinAbove: 60, minLayerTime: 6, minSpeed: 20,
 };
-export const FILAMENTS: Filament[] = [
+const PLAIN: Filament[] = [
   PLA,
   { ...PLA, id: 'pla-hs', name: 'High-speed PLA', maxFlow: 24, tempFirst: 225, temp: 225, cost: 22 },
   {
@@ -362,6 +367,7 @@ export const FILAMENTS: Filament[] = [
     bedFirst: 45, bed: 45, maxFlow: 4, pressureAdvance: 0.08, fanMin: 50, fanMax: 80, fanBridge: 100, fanOffLayers: 1, fanFullBelow: 10, fanMinAbove: 40, minLayerTime: 10,
   },
 ];
+export const FILAMENTS: Filament[] = [...PLAIN, ...brands((m) => PLAIN.find((f) => f.material === m) ?? PLA)];
 
 const STANDARD: Process = {
   id: 'standard', name: '0.20 mm Standard',
@@ -370,14 +376,14 @@ const STANDARD: Process = {
   seam: 'aligned', resolution: 0.012, xyCompensation: 0, elephantFoot: 0.12,
   wallCount: 3, wallOrder: 'inner-outer', arachne: true, minFeature: 25, minBead: 85,
   fuzzy: 'off', fuzzyThickness: 0.3, fuzzyStep: 0.8, vase: false,
-  topLayers: 5, bottomLayers: 4, topPattern: 'monotonic', ironing: 'off', ironFlow: 10, ironSpacing: 0.15, ironSpeed: 30, skinOverlap: 1, flowRatio: 100, interfaceShells: false,
+  topLayers: 5, bottomLayers: 4, topPattern: 'monotonic', ironing: 'off', ironFlow: 10, ironSpacing: 0.15, ironSpeed: 30, skinOverlap: 1, flowRatio: 100, scarf: 'off', scarfLength: 15, interfaceShells: false,
   infillDensity: 15, infillPattern: 'gyroid', infillAngle: 45, infillOverlap: 15, infillAnchor: 12, minSparseArea: 15,
   support: false, supportType: 'tree', supportPlateOnly: false, supportAngle: 45, supportDensity: 15, supportWidth: 0.42,
   supportXY: 0.4, supportZGap: 0.2, supportBottomGap: 0.2, supportInterfaceLayers: 2, supportInterfaceDensity: 85,
   supportTool: 0, supportInterfaceTool: 0, supportBridgeSkip: 0,
   treeAngle: 40, treeBranchDiameter: 2.4, treeTipDiameter: 0.8, treeSpacing: 3,
   adhesion: 'skirt', skirtLoops: 2, skirtDistance: 4, skirtHeight: 1, brimWidth: 5, brimGap: 0.1, brimSide: 'outer', earSize: 12, earAngle: 125,
-  primeTower: true, primeWidth: 35, primeVolume: 45, primeX: -1, primeY: -1,
+  primeTower: true, primeWidth: 35, primeVolume: 45, primeByColor: true, primeX: -1, primeY: -1,
   speedFirst: 60, speedFirstInfill: 100, speedOuter: 200, speedInner: 300, speedGap: 200, speedSparse: 270, speedSolid: 250, speedTop: 180,
   speedOverhang: 40, speedBridge: 50, speedSupport: 150, speedInterface: 80, speedTravel: 500, speedTravelZ: 15,
   accelPrint: 12000, accelOuter: 5000, accelTop: 5000, accelFirst: 2000, accelTravel: 12000, bridgeFlow: 1,

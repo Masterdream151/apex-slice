@@ -2,13 +2,15 @@
 import { lettersAt, live, openText } from '../app/text';
 import { fontOf } from '../fonts/fontRegistry';
 import { hooks } from '../app/slicer';
-import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
+import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2, Grid2x2, Layers2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Ruler, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { applyTest, autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
 import { group, join, subtract } from '../app/combine';
 import { clearMarks } from '../app/marks';
 import { HollowEntry, HollowIcon, HollowPanel } from './HollowPanel';
+import { Heights, Lighter, MeasurePanel } from './Extra';
+import { addPlate, sendToPlate } from '../app/plates';
 import { OwnSettings, OwnSign } from './Own';
 import { orientSelected } from '../app/orient';
 import { geos } from '../app/geometry';
@@ -33,7 +35,7 @@ type Entry = [Tool, string, React.ReactNode];
 const TOOLS: Entry[][] = [
   [['move', 'Move (M)', <Move size={18} />], ['rotate', 'Rotate (R)', <Rotate3d size={18} />], ['scale', 'Scale (S)', <Scaling size={18} />], ['flat', 'Lay flat (F)', <FlatIcon />]],
   [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['hollow', 'Hollow out (H)', <HollowIcon />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
-  [['paint', 'Paint filaments or supports (P)', <Brush size={18} />]],
+  [['paint', 'Paint filaments, supports or the seam (P)', <Brush size={18} />], ['measure', 'Measure (D)', <Ruler size={18} />]],
 ];
 
 /** One step back and forward again. In the top bar, so they are there whatever is open. */
@@ -75,7 +77,7 @@ export function SaveItems({ close }: { close: () => void }) {
   const any = useApp((s) => s.objects.length > 0), sel = useApp((s) => s.selected.length > 0);
   return (
     <>
-      <MenuItem icon={<Download size={15} />} note="Plate, filaments and settings" disabled={!any} onClick={() => { close(); void exportModel('3mf', 'plate'); }}>Save project (3MF)</MenuItem>
+      <MenuItem icon={<Download size={15} />} note="All plates, filaments and settings" disabled={!any} onClick={() => { close(); void exportModel('3mf', 'plate'); }}>Save project (3MF)</MenuItem>
       <MenuItem icon={<Download size={15} />} note="Shape only, for any program" disabled={!sel} onClick={() => { close(); void exportModel('stl', 'selected'); }}>Save selected as STL</MenuItem>
     </>
   );
@@ -84,6 +86,7 @@ export function SaveItems({ close }: { close: () => void }) {
 /** What can be done with whole objects, above the list they are in. */
 function PlateActions({ phone }: { phone?: boolean }) {
   const objects = useApp((s) => s.objects), picked = useApp((s) => s.selected), any = objects.length > 0, sel = picked.length > 0, busy = useApp((s) => !!s.busy);
+  const plates = useApp((s) => s.plates), at = useApp((s) => s.plate);
   const size = phone ? 'md' : 'sm', list = picked.map((id) => objects.find((o) => o.id === id)).filter((o): o is SceneObject => !!o), [a, b] = list;
   return (
     <div className="flex shrink-0 items-center gap-0.5 border-t border-line px-1.5 py-1" role="toolbar" aria-label="Object commands">
@@ -105,6 +108,10 @@ function PlateActions({ phone }: { phone?: boolean }) {
               {list.length === 1 && a.parts.length > 1 && <MenuItem icon={<Blend size={15} />} note="Colors stay as paint" onClick={go(join)}>Join parts into one solid</MenuItem>}
               {sel && <MenuItem icon={<Split size={15} />} note="Loose shells get their own filament" onClick={go(() => splitSelected('parts'))}>Split into parts</MenuItem>}
               {sel && <MenuItem icon={<Split size={15} />} note="Loose shells can be moved apart" onClick={go(() => splitSelected('objects'))}>Split into objects</MenuItem>}
+              <span className="mx-1 my-1 block h-px bg-line" />
+              <MenuItem icon={<Layers2 size={15} />} note="Another empty bed in this project" onClick={go(addPlate)}>New plate</MenuItem>
+              {sel && plates.map((_, i) => i !== at && <MenuItem key={i} icon={<Layers2 size={15} />} onClick={go(() => sendToPlate(i))}>Move to plate {i + 1}</MenuItem>)}
+              {sel && <MenuItem icon={<Layers2 size={15} />} onClick={go(() => sendToPlate(plates.length))}>Move to a new plate</MenuItem>}
               <span className="mx-1 my-1 block h-px bg-line" />
               <SaveItems close={close} />
             </>
@@ -163,11 +170,11 @@ export function ToolPanel({ phone }: { phone?: boolean }) {
   const sel = s.objects.filter((o) => s.selected.includes(o.id));
   const o = sel[0], one = pickedPart(s);
   if (!s.objects.length) return null;
-  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text', hollow: 'Hollow out' }[s.tool];
+  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text', hollow: 'Hollow out', measure: 'Measure' }[s.tool];
   return (
     <div className={cx('card see scroll pointer-events-auto p-3', phone ? 'max-h-full w-full' : 'min-h-0 w-[248px]')}>
       <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
-      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : s.tool === 'hollow' ? <HollowPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
+      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : s.tool === 'hollow' ? <HollowPanel /> : s.tool === 'measure' ? <MeasurePanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
         : one && s.tool === 'move' ? <PartMove {...one} /> : one && s.tool === 'rotate' ? <PartTurn {...one} /> : one && s.tool === 'scale' ? <PartScale {...one} />
         : s.tool === 'move' ? <MovePanel o={o} many={sel.length > 1} />
           : s.tool === 'rotate' ? <RotatePanel o={o} />
@@ -407,6 +414,8 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
       {o.test && <BestStep o={o} />}
       <HollowEntry o={o} p={p} />
       <OwnSettings key={`own ${(p ?? o).id}`} o={o} p={p} />
+      {(!p || o.parts.length === 1) && <Heights key={`high ${o.id}`} o={o} />}
+      <Lighter key={`light ${(p ?? o).id}`} o={o} p={p} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
         <dt className="text-faint">Size</dt><dd className="text-right">{s.x.toFixed(1)} × {s.y.toFixed(1)} × {s.z.toFixed(1)} mm</dd>
         <dt className="text-faint">Volume</dt><dd className="text-right">{(vol / 1000).toFixed(2)} cm³</dd>

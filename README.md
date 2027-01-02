@@ -36,11 +36,27 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 
 **Up is up.** ApexSlice works with Z up, like CAD programs and slicers, so files come in the way they were saved and nothing is turned.
 
+### Plates, STEP files, offline
+
+**Several plates.** ⋯ on the plate panel, New plate. Each plate is sliced on its own; **Save project** keeps them all, and 3MF projects with several plates from Bambu Studio or OrcaSlicer open that way, too.
+
+**STEP and IGES.** Read by [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL 2.1, in `step/`), loaded the first time such a file is opened. Needs the website, not the saved single file.
+
+**Offline.** After the first visit the site also opens without a connection, and can be installed from the browser or the Home Screen.
+
 ### Printers and tuning
 
 **Printers.** The list on the **Printer** tab has common machines from Creality, Bambu Lab, Prusa, Elegoo and Anycubic. Sizes, speed limits and retraction are the makers' figures; the start and end commands are short ones written for this program and have not been tried on every machine, so stay close for the first print. Bambu Lab printers and Prusa's newer ones need start commands only their own program knows: prepare and preview here, then save the project for Bambu Studio or PrusaSlicer.
 
 **Tune your printer.** Under **Shapes**: a temperature tower (5 °C cooler every 10 mm), flow tiles (94 to 106 %) and a retraction test (more with every step). Print one, click it on the plate and tap the best number; it becomes the setting.
+
+**Filaments by brand.** The Filament tab lists common ones from Bambu Lab, Elegoo, eSUN, SUNLU, Overture, Polymaker and JAYO.
+
+**Soft seam.** Quality, Soft seam: the outer wall starts as a wedge and fades out over it. Best on round shapes.
+
+**Settings by height.** Click an object: other layer heights, infill, walls or supports between two heights.
+
+**Less color waste.** The prime tower gets only what each pair of colors needs: a lot from black to white, little from white to black.
 
 **Brim ears.** Bed adhesion, Brim ears: small discs on sharp corners only. Size and sharpness can be set.
 
@@ -51,7 +67,9 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Push or pull a face | Point at a face, it lights up, drag it in or out. Or move it in any direction, tilt it, resize it. On round walls the diameter changes. Engravings and bosses ride along if you want. |
 | Round or bevel edges | Pick one or more edges, set the size. Outer edges are taken off, inner corners are filled. |
 | Lengthen | Set a plane anywhere, at any angle, and pull the two halves apart. The cross-section fills the gap; everything else keeps its size. |
-| Cut | Cut along any plane, with alignment pins if you like. |
+| Cut | Cut along any plane, with alignment pins or sliding dovetails if you like. |
+| Measure | Tap once for thickness or diameter, twice for the distance. Corners and edges catch the point. |
+| Make it lighter | On heavy models: fewer triangles, with the surface moving 0.01, 0.03 or 0.1 mm at most. |
 | Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. Seam: draw a line up the wall and the start of every layer goes there, or keep it away from a surface. |
 | Text | Tap a surface and type. Tap any text to change it in its own font, also text that came with a model. 195 fonts plus your own; raised, engraved, cut through or flush. See below. |
 | Hollow out | The whole model or one piece, with walls of the thickness you choose. Drain holes at the lowest spot or where you tap: number, size, round, hexagonal or square, with plugs that fit. Walls and holes can be changed later, or the part made solid again. |

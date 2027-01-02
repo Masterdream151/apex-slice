@@ -49,7 +49,7 @@ export function slice(): void {
     type: 'slice', id,
     job: {
       objects: s.objects.map((o) => ({
-        id: o.id, name: o.name,
+        id: o.id, name: o.name, bands: o.bands,
         parts: o.parts.filter((p) => !p.hidden).map((p) => ({ name: p.name, positions: soup(p), matrix: matrixOf(o).elements.slice(), slot: Math.min(p.slot, filaments.length - 1), paint: p.paint, own: o.own || p.own ? { ...o.own, ...p.own } : undefined, marks: p.sup && marksOf(p.sup) })),
       })),
       printer, filaments, process, thumbnails: thumbs, events: s.events.filter((e) => e.tool === null || e.tool < filaments.length),

@@ -37,6 +37,8 @@ export const PROCESS_SECTIONS: Section<Process>[] = [
       { key: 'infillWidth', label: 'Infill width', unit: 'mm', min: 0.1, max: 2, step: 0.01, hint: 'Bead width for sparse and solid infill, including top and bottom surfaces.' },
       { key: 'firstLayerWidth', label: 'First layer width', unit: 'mm', min: 0.1, max: 2, step: 0.01, hint: 'Wider beads stick better to the plate.' },
       { key: 'seam', label: 'Seam position', basic: true, options: [['aligned', 'Aligned'], ['corner', 'Sharpest corner'], ['back', 'Back'], ['nearest', 'Nearest'], ['random', 'Random']], hint: 'Where each outer wall starts and ends. Aligned stacks the marks into one line, preferably in a corner; random scatters them. To choose the place yourself, use Paint, Seam.' },
+      { key: 'scarf', label: 'Soft seam', basic: true, options: [['off', 'Off'], ['smooth', 'On smooth walls'], ['all', 'Everywhere']], hint: 'The outer wall starts as a thin wedge and ends by fading out over it, so the seam nearly disappears on round shapes. Corners hide a normal seam better.' },
+      { key: 'scarfLength', label: 'Overlap length', unit: 'mm', min: 3, max: 60, step: 1, show: (p) => p.scarf !== 'off' },
       { key: 'flowRatio', label: 'Flow', unit: '%', min: 50, max: 150, step: 1, digits: 1, hint: 'More or less plastic in every line, on top of the flow of the filament.' },
       { key: 'elephantFoot', label: 'Elephant foot compensation', unit: 'mm', min: 0, max: 1, step: 0.05, hint: 'Shrinks the first layer to offset the bulge from squishing it onto the plate.' },
       { key: 'xyCompensation', label: 'XY compensation', unit: 'mm', min: -1, max: 1, step: 0.05, hint: 'Grows (+) or shrinks (−) every outline, for press-fits and tolerance tuning.' },
@@ -121,7 +123,8 @@ export const PROCESS_SECTIONS: Section<Process>[] = [
   {
     id: 'multi', title: 'Multi-color', fields: [
       { key: 'primeTower', label: 'Prime tower', hint: 'Purges each new filament into a small tower so colors start clean. Only printed when a job changes filament.' },
-      { key: 'primeVolume', label: 'Prime volume', unit: 'mm³', min: 5, max: 500, step: 5, digits: 0, show: (p) => p.primeTower, hint: 'Filament purged into the tower per change.' },
+      { key: 'primeVolume', label: 'Prime volume', unit: 'mm³', min: 5, max: 500, step: 5, digits: 0, show: (p) => p.primeTower, hint: 'Filament purged into the tower per change. With the switch below, this is the most.' },
+      { key: 'primeByColor', label: 'Less for easy colors', basic: true, show: (p) => p.primeTower, hint: 'Going from white to black needs far less flushing than black to white. Each change gets what its two colors need, which saves filament and time.' },
       { key: 'primeWidth', label: 'Tower width', unit: 'mm', min: 10, max: 200, step: 5, digits: 0, show: (p) => p.primeTower },
       { key: 'primeX', label: 'Tower X', unit: 'mm', min: -1, max: 1000, step: 5, digits: 0, show: (p) => p.primeTower, hint: 'Centre of the tower. −1 places it automatically next to the parts.' },
       { key: 'primeY', label: 'Tower Y', unit: 'mm', min: -1, max: 1000, step: 5, digits: 0, show: (p) => p.primeTower },

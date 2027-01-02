@@ -43,7 +43,7 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
 
   // Clones differ only by an XY shift, so each distinct shape is computed once and copied.
   const plate = job.objects;
-  if (P.vase) job = { ...job, objects: plate.map((o) => ({ ...o, parts: o.parts.map((q) => ({ ...q, own: undefined, marks: undefined })) })) };
+  if (P.vase) job = { ...job, objects: plate.map((o) => ({ ...o, bands: undefined, parts: o.parts.map((q) => ({ ...q, own: undefined, marks: undefined })) })) };
   const src = job.objects.map((o, i) => job.objects.findIndex((q, j) => j <= i && sameShape(q, o)));
   const uniq = job.objects.filter((_, i) => src[i] === i);
 
@@ -54,7 +54,7 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   let maxZ = 0;
   for (const m of meshes.flat()) for (let i = 2; i < m.verts.length; i += 3) if (m.verts[i] > maxZ) maxZ = m.verts[i];
   s1.end();
-  const grid: LayerGrid = layerGrid(maxZ, P, meshes.flat());
+  const grid: LayerGrid = layerGrid(maxZ, P, meshes.flat(), job.objects.flatMap((o) => o.bands ?? []));
   if (!grid.count) throw new Error('Nothing to slice: the model is thinner than half a layer.');
 
   const s2 = stage('Cutting layers', 'slice');
@@ -145,7 +145,7 @@ function overlaps(objs: SlicedObject[]): string[] {
 /** Same triangles, same filaments, same rotation/scale/height: only the XY position may differ. */
 function sameShape(a: ObjectInput, b: ObjectInput): boolean {
   if (a === b) return true;
-  if (a.parts.length !== b.parts.length) return false;
+  if (a.parts.length !== b.parts.length || JSON.stringify(a.bands ?? []) !== JSON.stringify(b.bands ?? [])) return false;
   const dx = b.parts[0].matrix[12] - a.parts[0].matrix[12], dy = b.parts[0].matrix[13] - a.parts[0].matrix[13];
   return a.parts.every((p, i) => {
     const q = b.parts[i];

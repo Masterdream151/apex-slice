@@ -104,14 +104,14 @@ export function PlanePanel({ cut }: { cut?: boolean }) {
       {cut && (
         <>
           <Line label="Keep" id="cut-keep"><Segmented value={c.keep} onChange={(keep) => opt({ keep })} options={[['both', 'Both'], ['far', p.axis === 'z' ? 'Top' : 'Front', 'The side the arrow points to'], ['near', p.axis === 'z' ? 'Bottom' : 'Back', 'The other side']]} className="[&_button]:!px-2" /></Line>
-          <div className={PAIR}>
+          <div>
             <Line label="Stand on the cut" id="cut-stand"><Toggle id="cut-stand" value={c.stand} onChange={(stand) => opt({ stand })} /></Line>
-            {c.keep === 'both' && <Line label="Alignment pins" id="cut-pins"><Toggle id="cut-pins" value={c.pins} onChange={(pins) => opt({ pins })} /></Line>}
+            {c.keep === 'both' && <><p className="mb-1 mt-1.5 text-dim">Join the halves with</p><Segmented value={c.pins ? (c.dove ? 'dove' : 'pins') : 'none'} onChange={(v) => opt({ pins: v !== 'none', dove: v === 'dove', ...(v === 'dove' && !c.dove ? { dia: 12 } : v === 'pins' && c.dove ? { dia: 5 } : {}) })} options={[['none', 'Nothing'], ['pins', 'Pins', 'Round holes and loose pins that line the halves up'], ['dove', 'Dovetail', 'Tongues that slide into grooves and hold without glue']]} className="[&_button]:px-1" /></>}
           </div>
           {c.keep === 'both' && c.pins && (
             <div className="grid grid-cols-3 gap-1.5 text-[13px] text-faint">
               <label>Count<NumberField value={c.count} min={1} max={12} digits={0} onChange={(count) => opt({ count })} /></label>
-              <label>Diameter<NumberField value={c.dia} min={1} max={40} digits={2} onChange={(dia) => opt({ dia })} /></label>
+              <label>{c.dove ? 'Width' : 'Diameter'}<NumberField value={c.dia} min={1} max={40} digits={2} onChange={(dia) => opt({ dia })} /></label>
               <label>Play<NumberField value={c.gap} min={0} max={2} step={0.05} digits={2} onChange={(gap) => opt({ gap })} /></label>
             </div>
           )}
