@@ -36,6 +36,14 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 
 **Up is up.** ApexSlice works with Z up, like CAD programs and slicers, so files come in the way they were saved and nothing is turned.
 
+### Printers and tuning
+
+**Printers.** The list on the **Printer** tab has common machines from Creality, Bambu Lab, Prusa, Elegoo and Anycubic. Sizes, speed limits and retraction are the makers' figures; the start and end commands are short ones written for this program and have not been tried on every machine, so stay close for the first print. Bambu Lab printers and Prusa's newer ones need start commands only their own program knows: prepare and preview here, then save the project for Bambu Studio or PrusaSlicer.
+
+**Tune your printer.** Under **Shapes**: a temperature tower (5 °C cooler every 10 mm), flow tiles (94 to 106 %) and a retraction test (more with every step). Print one, click it on the plate and tap the best number; it becomes the setting.
+
+**Brim ears.** Bed adhesion, Brim ears: small discs on sharp corners only. Size and sharpness can be set.
+
 ### Change the shape
 
 | Tool | What it does |
@@ -44,7 +52,7 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Round or bevel edges | Pick one or more edges, set the size. Outer edges are taken off, inner corners are filled. |
 | Lengthen | Set a plane anywhere, at any angle, and pull the two halves apart. The cross-section fills the gap; everything else keeps its size. |
 | Cut | Cut along any plane, with alignment pins if you like. |
-| Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. |
+| Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. Seam: draw a line up the wall and the start of every layer goes there, or keep it away from a surface. |
 | Text | Tap a surface and type. Tap any text to change it in its own font, also text that came with a model. 195 fonts plus your own; raised, engraved, cut through or flush. See below. |
 | Hollow out | The whole model or one piece, with walls of the thickness you choose. Drain holes at the lowest spot or where you tap: number, size, round, hexagonal or square, with plugs that fit. Walls and holes can be changed later, or the part made solid again. |
 | Hole, shape or logo | Screw holes M2 to M8 (countersunk, cap head, nut trap, heat-set insert), circles, rectangles, slots, hexagons, or the outline of a picture. Raised, cut in, or inlaid in another filament. |

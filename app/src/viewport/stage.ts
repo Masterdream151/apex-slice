@@ -31,6 +31,9 @@ const phoneLike = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coa
 /** Default viewing direction: front left, looking down a little. */
 const HOME = new THREE.Vector3(-0.42, -1, 0.62);
 
+/** Colours of painted marks: support, no support, seam, no seam. */
+const FILM: Record<number, [number, number, number]> = { 1: [10, 200, 70], 2: [255, 32, 60], 3: [60, 120, 255], 4: [255, 140, 20] };
+
 export class Stage implements View {
   readonly canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
@@ -243,7 +246,7 @@ export class Stage implements View {
   private sync(s: State, p: State | null): void {
     const ch = (k: keyof State): boolean => !p || s[k] !== p[k];
     if (ch('printer') && (!p || s.printer.bedX !== p.printer.bedX || s.printer.bedY !== p.printer.bedY || s.printer.bedZ !== p.printer.bedZ)) { this.syncBed(s); if (p) this.home(); }
-    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || marking(s) !== marking(p!) || ((s.tool === 'hollow' || p?.tool === 'hollow') && (ch('tool') || ch('hollow'))) || ((s.showOverhangs || marking(s)) && ch('process'))) this.syncModels(s);
+    if (ch('objects') || ch('filaments') || ch('selected') || ch('part') || ch('showOverhangs') || ch('printer') || ch('mode') || ch('ghost') || marking(s) !== marking(p!) || s.brush.what !== p!.brush.what || ((s.tool === 'hollow' || p?.tool === 'hollow') && (ch('tool') || ch('hollow'))) || ((s.showOverhangs || marking(s)) && ch('process'))) this.syncModels(s);
     if (ch('selected') || ch('part') || ch('objects') || ch('tool') || ch('mode')) this.syncTools(s);
     if (ch('tool')) this.syncBrackets(s);
     if (p && this.tool) this.tool.sync(s, p);
@@ -292,8 +295,8 @@ export class Stage implements View {
         mat.emissive.set(s.mode !== 'prepare' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
         const ghost = s.mode === 'preview', clear = !ghost && s.tool === 'hollow' && s.hollow.xray && !!fullOf(q);
         mat.transparent = ghost || clear; mat.opacity = ghost ? 0.12 : clear ? 0.34 : 1; mat.depthWrite = !ghost && !clear; mat.side = clear ? THREE.DoubleSide : THREE.FrontSide;
-        mat.userData.over.value = (s.showOverhangs || marking(s)) && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
-        mat.userData.soft.value = marking(s) ? 1 : 0;
+        mat.userData.over.value = (s.showOverhangs || (marking(s) && s.brush.what === 'support')) && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
+        mat.userData.soft.value = marking(s) && s.brush.what === 'support' ? 1 : 0;
         m.castShadow = !ghost && !clear;
         mat.needsUpdate = mat.userData.was !== `${painted}${ghost}${clear}`; mat.userData.was = `${painted}${ghost}${clear}`;
       }
@@ -332,13 +335,13 @@ export class Stage implements View {
     l.raycast = () => undefined;
     m.add(l);
   }
-  /** Support paint lies over the part like a film: green holds, red keeps free. */
+  /** Support and seam paint lies over the part like a film. */
   private showMarks(m: PartMesh, q: ScenePart, l: Marks | null): void {
     const old = m.userData.marks as THREE.Mesh | undefined;
     if (!l?.kinds.length) { if (old) { m.remove(old); old.geometry.dispose(); (old.material as THREE.Material).dispose(); m.userData.marks = undefined; m.userData.marksOf = null; } return; }
     if (old && m.userData.marksOf === l) return;
     const g = new THREE.BufferGeometry(), c = new Uint8Array(l.kinds.length * 9);
-    l.kinds.forEach((k, t) => { for (let v = t * 9; v < t * 9 + 9; v += 3) { c[v] = k === 1 ? 10 : 255; c[v + 1] = k === 1 ? 200 : 32; c[v + 2] = k === 1 ? 70 : 60; } });
+    l.kinds.forEach((k, t) => { for (let v = t * 9; v < t * 9 + 9; v += 3) { c.set(FILM[k] ?? FILM[2], v); } });
     g.setAttribute('position', new THREE.BufferAttribute(l.positions, 3)); g.setAttribute('color', new THREE.BufferAttribute(c, 3, true)); g.computeVertexNormals();
     if (old) { old.geometry.dispose(); old.geometry = g; } else {
       const f = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));

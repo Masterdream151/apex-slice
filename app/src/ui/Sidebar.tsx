@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { deletePreset, exportProfile, importFiles, savePreset } from '../app/actions';
 import { fitSlots, get, patchFilament, patchPrinter, patchProcess, set, useApp } from '../app/store';
 import { FILAMENTS, Filament, Printer, PRINTERS, Process, PROCESSES } from '../engine/settings';
+import { MAKERS } from '../engine/printers';
 import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Select, Swatch, Toggle } from './bits';
 import { Field, FILAMENT_SECTIONS, PRINTER_SECTIONS, PROCESS_SECTIONS, Section } from './schema';
 
@@ -57,6 +58,7 @@ function Presets({ tab }: { tab: 'process' | 'filament' | 'printer' }) {
     else if (tab === 'printer') { set({ printer: { ...(p as Printer) }, stale: true }); fitSlots(); }
     else patchFilament(s.slotTab, { ...(p as Filament), color: s.filaments[s.slotTab].color });
   };
+  const groups = tab === 'printer' ? [...built.reduce((m, p) => { const g = /^Bambu/.test(p.name) ? 'Bambu Lab' : p.name.split(' ')[0]; return m.set(g, [...(m.get(g) ?? []), p]); }, new Map<string, typeof built>())] : [['Built-in', built] as const];
   const isMine = mine.some((p) => p.id === cur.id);
   return (
     <div className="p-2.5">
@@ -65,7 +67,7 @@ function Presets({ tab }: { tab: 'process' | 'filament' | 'printer' }) {
         <span className="field relative flex min-w-0 flex-1 items-center">
           <select aria-label="Preset" value={base ? cur.id : ''} onChange={(e) => pick(e.target.value)} className="h-full w-full min-w-0 cursor-pointer truncate bg-transparent pl-2 pr-7 font-medium">
             {!base && <option value="">{cur.name}</option>}
-            <optgroup label="Built-in">{built.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+            {groups.map(([g, l]) => <optgroup key={g} label={g}>{l.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>)}
             {mine.length > 0 && <optgroup label="Yours">{mine.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>}
           </select>
           <ChevronDown size={14} className="pointer-events-none absolute right-2 text-faint" />
@@ -84,6 +86,8 @@ function Presets({ tab }: { tab: 'process' | 'filament' | 'printer' }) {
         </Menu>
         <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { if (e.target.files) void importFiles(Array.from(e.target.files)); e.target.value = ''; }} />
       </div>
+      {tab === 'printer' && s.printer.handoff && <p className="mt-2 rounded-md border border-orange/40 px-2.5 py-2 text-[13px] leading-snug text-dim">This printer needs start commands that only {s.printer.handoff} knows. Prepare and preview here, then save the project and open it in {s.printer.handoff} to print.</p>}
+      {tab === 'printer' && !s.printer.handoff && MAKERS.some((p) => p.id === s.printer.id) && <p className="mt-2 text-[13px] leading-snug text-faint">Sizes and limits come from the maker. The start commands have not been tried on a real one yet, so stay close for the first print.</p>}
       {naming !== null && (
         <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (naming.trim()) savePreset(tab, naming.trim()); setNaming(null); }}>
           <span className="field flex min-w-0 flex-1 items-center px-2"><input autoFocus value={naming} aria-label="Preset name" onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') setNaming(null); }} className="w-full min-w-0 bg-transparent focus-visible:outline-none" /></span>

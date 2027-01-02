@@ -1,5 +1,5 @@
 /** adhesion.ts: STAGE 7, skirt, brim and prime-tower geometry. */
-import { area, areaOf, boxOf, boxPath, boxesTouch, diff, offset, Path, Paths, reversed, SCALE, U, union } from './geom';
+import { area, areaOf, boxOf, boxPath, boxesTouch, diff, offset, Path, Paths, Pt, reversed, SCALE, U, union } from './geom';
 import { Printer, Process } from './settings';
 
 /** Brim loops around the first-layer footprint, ordered so the loop next to the part is printed last. */
@@ -23,6 +23,26 @@ export function brimLoops(foot: Paths, p: Process, w: number): Paths {
       for (const l of loops.reverse()) out.push(...l);
     }
   }
+  return out;
+}
+
+/** Discs on the corners that lift most easily, filled with loops. */
+export function earLoops(foot: Paths, p: Process, w: number): Paths {
+  const discs: Path[] = [], r = U(p.earSize / 2), reach = U(2);
+  for (const q of union(foot.filter((l) => area(l) > 0))) {
+    if (area(q) <= 0) continue;
+    const n = q.length, len = q.map((a, i) => Math.hypot(q[(i + 1) % n].x - a.x, q[(i + 1) % n].y - a.y)), total = len.reduce((a, b) => a + b, 0), step = Math.min(reach, total / 8);
+    /** the point a distance further along the outline (negative: back) */
+    const along = (i: number, d: number): Pt => { let k = i; if (d >= 0) { while (d > len[k]) { d -= len[k]; k = (k + 1) % n; } const t = len[k] ? d / len[k] : 0, a = q[k], b = q[(k + 1) % n]; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; } d = -d; for (;;) { const j = (k + n - 1) % n; if (d <= len[j]) { const t = len[j] ? d / len[j] : 0, a = q[k], b = q[j]; return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; } d -= len[j]; k = j; } };
+    const found: { p: Pt; angle: number }[] = [];
+    q.forEach((c, i) => { const a = along(i, -step), b = along(i, step), ux = a.x - c.x, uy = a.y - c.y, vx = b.x - c.x, vy = b.y - c.y; if (ux * vy - uy * vx > 0) return; const angle = (Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1)))) * 180) / Math.PI; if (angle < p.earAngle) found.push({ p: c, angle }); });
+    found.sort((a, b) => a.angle - b.angle);
+    const kept: Pt[] = [];
+    for (const f of found) if (!kept.some((g) => Math.hypot(g.x - f.p.x, g.y - f.p.y) < r * 0.8)) kept.push(f.p);
+    for (const c of kept) discs.push(Array.from({ length: 40 }, (_, i) => ({ x: Math.round(c.x + r * Math.cos((i * Math.PI) / 20)), y: Math.round(c.y + r * Math.sin((i * Math.PI) / 20)) })));
+  }
+  const room = discs.length ? diff(union(discs), offset(foot, U(p.brimGap), 'round')) : [], out: Paths = [];
+  for (let d = w / 2; ; d += w) { const l = offset(room, -d, 'round'); if (!l.length || out.length > 5000) break; out.push(...l); }
   return out;
 }
 

@@ -9,6 +9,7 @@
  * Units: mm, mm/s, mm/s², °C, %, degrees unless a comment says otherwise.
  */
 import type { Pattern } from './infill';
+import { MAKERS } from './printers';
 
 export type Flavor = 'klipper' | 'marlin';
 
@@ -39,6 +40,12 @@ export interface Printer {
   wipeDistance: number;
   /** share of the retraction done standing still before the wipe starts, % */
   retractBeforeWipe: number;
+  /** what the hot end can melt, mm³/s; 0 = the filament alone decides */
+  hotendFlow: number;
+  /** program that has to make the final G-code for this machine; empty = ApexSlice does */
+  handoff: string;
+  /** Klipper that only knows the basic commands: no object labels, no layer reports */
+  plain: boolean;
   /** extra retraction before a tool change */
   toolRetract: number;
 
@@ -89,7 +96,7 @@ export interface Filament {
 export type SeamMode = 'aligned' | 'back' | 'nearest' | 'random' | 'corner';
 export type WallOrder = 'inner-outer' | 'outer-inner' | 'inner-outer-inner';
 export type SupportType = 'grid' | 'tree';
-export type Adhesion = 'none' | 'skirt' | 'brim';
+export type Adhesion = 'none' | 'skirt' | 'brim' | 'ears';
 
 export interface Process {
   id: string;
@@ -133,6 +140,8 @@ export interface Process {
   ironFlow: number; ironSpacing: number; ironSpeed: number;
   /** how far solid skin reaches into sparse infill */
   skinOverlap: number;
+  /** plastic per line, % of what the filament's flow says */
+  flowRatio: number;
   /** solid skin where two filaments meet inside a part */
   interfaceShells: boolean;
 
@@ -171,6 +180,8 @@ export interface Process {
   skirtLoops: number; skirtDistance: number; skirtHeight: number;
   brimWidth: number; brimGap: number;
   brimSide: 'outer' | 'inner' | 'both';
+  /** discs on corners: diameter, and the sharpest angle that still gets none */
+  earSize: number; earAngle: number;
 
   // Multi-material
   primeTower: boolean;
@@ -277,9 +288,9 @@ M84 X Y E`;
 /* Built-in profiles                                                    */
 /* ------------------------------------------------------------------ */
 
-export const PRINTERS: Printer[] = [
+const OWN: Omit<Printer, 'hotendFlow' | 'handoff' | 'plain'>[] = [
   {
-    id: 'corexy350', name: 'Creality K2 Plus · 350³ CoreXY',
+    id: 'corexy350', name: 'Creality K2 Plus',
     bedX: 350, bedY: 350, bedZ: 350, flavor: 'klipper', nozzle: 0.4, slots: 4,
     maxSpeed: 800, maxSpeedZ: 30, maxAccel: 30000, maxAccelZ: 1000, cornerVelocity: 8, minCruiseRatio: 0.5, maxSpeedE: 60, maxAccelE: 5000,
     retractLength: 0.8, retractSpeed: 40, unretractSpeed: 40, zHop: 0.4, retractMinTravel: 1, wipeDistance: 2, retractBeforeWipe: 70, toolRetract: 2,
@@ -293,7 +304,7 @@ G92 E0`,
     layerGcode: '', pauseGcode: 'PAUSE', swapGcode: 'M600',
   },
   {
-    id: 'corexy350-generic', name: 'Generic 350³ CoreXY (Klipper)',
+    id: 'corexy350-generic', name: 'Generic CoreXY 350 mm (Klipper)',
     bedX: 350, bedY: 350, bedZ: 350, flavor: 'klipper', nozzle: 0.4, slots: 4,
     maxSpeed: 500, maxSpeedZ: 20, maxAccel: 15000, maxAccelZ: 500, cornerVelocity: 5, minCruiseRatio: 0.5, maxSpeedE: 60, maxAccelE: 5000,
     retractLength: 0.6, retractSpeed: 40, unretractSpeed: 40, zHop: 0.3, retractMinTravel: 1.5, wipeDistance: 1.5, retractBeforeWipe: 60, toolRetract: 2,
@@ -304,7 +315,7 @@ G92 E0`,
     layerGcode: '', pauseGcode: 'PAUSE', swapGcode: 'M600',
   },
   {
-    id: 'corexy256', name: '256³ CoreXY (Klipper)',
+    id: 'corexy256', name: 'Generic CoreXY 256 mm (Klipper)',
     bedX: 256, bedY: 256, bedZ: 256, flavor: 'klipper', nozzle: 0.4, slots: 4,
     maxSpeed: 500, maxSpeedZ: 20, maxAccel: 20000, maxAccelZ: 500, cornerVelocity: 6, minCruiseRatio: 0.5, maxSpeedE: 60, maxAccelE: 5000,
     retractLength: 0.8, retractSpeed: 30, unretractSpeed: 30, zHop: 0.4, retractMinTravel: 1, wipeDistance: 2, retractBeforeWipe: 70, toolRetract: 2,
@@ -315,7 +326,7 @@ G92 E0`,
     layerGcode: '', pauseGcode: 'PAUSE', swapGcode: 'M600',
   },
   {
-    id: 'marlin220', name: '220 × 220 × 250 bed-slinger (Marlin 2)',
+    id: 'marlin220', name: 'Generic 220 mm (Marlin)',
     bedX: 220, bedY: 220, bedZ: 250, flavor: 'marlin', nozzle: 0.4, slots: 1,
     maxSpeed: 250, maxSpeedZ: 10, maxAccel: 2500, maxAccelZ: 100, cornerVelocity: 8, minCruiseRatio: 0, maxSpeedE: 60, maxAccelE: 2500,
     retractLength: 0.8, retractSpeed: 40, unretractSpeed: 40, zHop: 0.2, retractMinTravel: 2, wipeDistance: 1, retractBeforeWipe: 60, toolRetract: 4,
@@ -326,6 +337,9 @@ G92 E0`,
     layerGcode: '', pauseGcode: 'M0 Paused', swapGcode: 'M600',
   },
 ];
+
+export const PRINTERS: Printer[] = [...[OWN[0]].map(old), ...MAKERS, ...OWN.slice(1).map(old)];
+function old(p: (typeof OWN)[number]): Printer { return { hotendFlow: 0, handoff: '', plain: false, ...p }; }
 
 const PLA: Filament = {
   id: 'pla', name: 'Generic PLA', material: 'PLA', color: '#dde1e9', diameter: 1.75, density: 1.24, cost: 20, flow: 0.98,
@@ -356,13 +370,13 @@ const STANDARD: Process = {
   seam: 'aligned', resolution: 0.012, xyCompensation: 0, elephantFoot: 0.12,
   wallCount: 3, wallOrder: 'inner-outer', arachne: true, minFeature: 25, minBead: 85,
   fuzzy: 'off', fuzzyThickness: 0.3, fuzzyStep: 0.8, vase: false,
-  topLayers: 5, bottomLayers: 4, topPattern: 'monotonic', ironing: 'off', ironFlow: 10, ironSpacing: 0.15, ironSpeed: 30, skinOverlap: 1, interfaceShells: false,
+  topLayers: 5, bottomLayers: 4, topPattern: 'monotonic', ironing: 'off', ironFlow: 10, ironSpacing: 0.15, ironSpeed: 30, skinOverlap: 1, flowRatio: 100, interfaceShells: false,
   infillDensity: 15, infillPattern: 'gyroid', infillAngle: 45, infillOverlap: 15, infillAnchor: 12, minSparseArea: 15,
   support: false, supportType: 'tree', supportPlateOnly: false, supportAngle: 45, supportDensity: 15, supportWidth: 0.42,
   supportXY: 0.4, supportZGap: 0.2, supportBottomGap: 0.2, supportInterfaceLayers: 2, supportInterfaceDensity: 85,
   supportTool: 0, supportInterfaceTool: 0, supportBridgeSkip: 0,
   treeAngle: 40, treeBranchDiameter: 2.4, treeTipDiameter: 0.8, treeSpacing: 3,
-  adhesion: 'skirt', skirtLoops: 2, skirtDistance: 4, skirtHeight: 1, brimWidth: 5, brimGap: 0.1, brimSide: 'outer',
+  adhesion: 'skirt', skirtLoops: 2, skirtDistance: 4, skirtHeight: 1, brimWidth: 5, brimGap: 0.1, brimSide: 'outer', earSize: 12, earAngle: 125,
   primeTower: true, primeWidth: 35, primeVolume: 45, primeX: -1, primeY: -1,
   speedFirst: 60, speedFirstInfill: 100, speedOuter: 200, speedInner: 300, speedGap: 200, speedSparse: 270, speedSolid: 250, speedTop: 180,
   speedOverhang: 40, speedBridge: 50, speedSupport: 150, speedInterface: 80, speedTravel: 500, speedTravelZ: 15,
@@ -394,6 +408,7 @@ export function mergeProfile<T extends object>(base: T, data: unknown): T {
 }
 /** A saved or imported printer. Fields it lacks (from an older version, say) come from the closest built-in one, so a Marlin machine never inherits Klipper macros. */
 export function mergePrinter(data: unknown): Printer {
-  const d = (data ?? {}) as Partial<Printer>;
-  return mergeProfile(PRINTERS.find((p) => p.id === d.id) ?? PRINTERS.find((p) => p.flavor === d.flavor) ?? PRINTERS[0], data);
+  const d = { ...((data ?? {}) as Partial<Printer>) };
+  if (d.id === 'corexy350' && d.name === 'Creality K2 Plus · 350³ CoreXY') d.name = 'Creality K2 Plus'; // its name in older versions
+  return mergeProfile(PRINTERS.find((p) => p.id === d.id) ?? PRINTERS.find((p) => p.flavor === d.flavor) ?? PRINTERS[0], d);
 }

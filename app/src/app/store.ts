@@ -34,7 +34,7 @@ export interface ScenePart {
   /** the part before text was cut into it; `with` = the paint it had right after, to notice later changes */
   bare?: Bare;
 }
-/** `mark` per triangle of a skin of its own: 1 = support here, 2 = none here */
+/** `mark` per triangle of a skin of its own: 1 = support here, 2 = none here, 3 = seam here, 4 = none here */
 export interface Sup { geo: string; cuts?: Uint32Array; mark: Uint8Array }
 /** Holds while the part is still the mesh `of` with the paint and marks it had right after. */
 export interface Full { geo: string; paint?: Uint8Array; cuts?: Uint32Array; sup?: Sup; scale: [number, number, number]; wall: number; of: string; paintAfter?: Uint8Array; supAfter?: Sup }
@@ -58,6 +58,8 @@ export interface SceneObject {
   sample?: string;
   /** texts on this object that can still be edited */
   texts?: TextConfig[];
+  /** a calibration print: what its steps stand for */
+  test?: import('./calib').PrintTest;
   /** plugs for the drain holes of this object */
   plugOf?: string;
 }
@@ -141,7 +143,7 @@ export interface State {
   showOverhangs: boolean;
   clearance: number;
   /** `what`: filament colors or supports; `mark`: 1 = support here, 2 = none here, 0 = erase */
-  brush: { what: 'color' | 'support'; mark: 0 | 1 | 2; slot: number; kind: 'fill' | 'brush'; radius: number; angle: number };
+  brush: { what: 'color' | 'support' | 'seam'; /** 1 support, 2 no support, 3 seam, 4 no seam */ mark: 0 | 1 | 2 | 3 | 4; slot: number; kind: 'fill' | 'brush'; radius: number; angle: number };
   /** the Send to printer window is open */
   sending: boolean;
 
@@ -272,7 +274,7 @@ export function isOutside(o: SceneObject, p: Printer): boolean {
 /** Every mesh a list of objects needs, shown or not. */
 export const geosOf = (list: SceneObject[]): string[] => list.flatMap((o) => o.parts.flatMap((p) => [p.geo, ...(p.bare ? [p.bare.geo] : []), ...(p.sup ? [p.sup.geo] : []), ...(fullOf(p) ? [p.full!.geo, ...(p.full!.sup ? [p.full!.sup.geo] : [])] : [])]));
 /** Supports are being painted: their marks show, and so do steep surfaces. */
-export const marking = (s: Pick<State, 'mode' | 'tool' | 'brush'>): boolean => s.mode === 'prepare' && s.tool === 'paint' && s.brush.what === 'support';
+export const marking = (s: Pick<State, 'mode' | 'tool' | 'brush'>): boolean => s.mode === 'prepare' && s.tool === 'paint' && s.brush.what !== 'color';
 /** Set by the text editor: `settle` ends typing and books it as one undo step, `cancel` puts everything back, `finish` waits for the last letter first. */
 export const typing: { /** objects whose meshes are still needed */ hold?: () => SceneObject[]; settle?: () => void; cancel?: () => void; finish?: () => Promise<void> } = {};
 /** Show a step in between without an undo entry; `from` is what undo will return to. */

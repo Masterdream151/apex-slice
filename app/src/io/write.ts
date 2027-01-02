@@ -33,7 +33,7 @@ export const paintCode = (slot: number): string => (slot <= 0 ? '' : slot < 3 ? 
 const IRON = { off: 'no ironing', all: 'top', last: 'topmost' }, FUZZ = { off: 'none', outside: 'external', all: 'all' };
 /** Settings of one object or part, as slicers of the Bambu/Orca family name them. */
 function ownMeta(o: Own = {}): string {
-  const m: [string, unknown][] = [['sparse_infill_density', o.infillDensity === undefined ? undefined : `${o.infillDensity}%`], ['sparse_infill_pattern', o.infillPattern], ['wall_loops', o.wallCount], ['top_shell_layers', o.topLayers], ['bottom_shell_layers', o.bottomLayers], ['enable_support', o.support === undefined ? undefined : Number(o.support)], ['ironing_type', o.ironing && IRON[o.ironing]], ['fuzzy_skin', o.fuzzy && FUZZ[o.fuzzy]]];
+  const m: [string, unknown][] = [['sparse_infill_density', o.infillDensity === undefined ? undefined : `${o.infillDensity}%`], ['sparse_infill_pattern', o.infillPattern], ['wall_loops', o.wallCount], ['top_shell_layers', o.topLayers], ['bottom_shell_layers', o.bottomLayers], ['enable_support', o.support === undefined ? undefined : Number(o.support)], ['ironing_type', o.ironing && IRON[o.ironing]], ['fuzzy_skin', o.fuzzy && FUZZ[o.fuzzy]], ['print_flow_ratio', o.flowRatio === undefined ? undefined : o.flowRatio / 100]];
   return m.filter(([, v]) => v !== undefined).map(([k, v]) => `<metadata key="${k}" value="${v}"/>`).join('');
 }
 
@@ -52,7 +52,7 @@ export function write3MF(list: OutObject[], colors: string[], extra?: string): U
     for (const p of o.parts) {
       const m = buildMesh(p.positions, p.paint), marks = p.marks && buildMesh(p.positions, p.marks).paint, v: string[] = [], t: string[] = [];
       for (let i = 0; i < m.verts.length; i += 3) v.push(`<vertex x="${num(m.verts[i])}" y="${num(m.verts[i + 1])}" z="${num(m.verts[i + 2])}"/>`);
-      for (let i = 0; i < m.tris.length; i += 3) { const c = m.paint?.[i / 3] ?? 0, q = marks?.[i / 3] ?? 0; t.push(`<triangle v1="${m.tris[i]}" v2="${m.tris[i + 1]}" v3="${m.tris[i + 2]}"${c ? ` paint_color="${paintCode(slot(c - 1) + 1)}"` : ''}${q ? ` paint_supports="${paintCode(q)}"` : ''}/>`); }
+      for (let i = 0; i < m.tris.length; i += 3) { const c = m.paint?.[i / 3] ?? 0, q = marks?.[i / 3] ?? 0; t.push(`<triangle v1="${m.tris[i]}" v2="${m.tris[i + 1]}" v3="${m.tris[i + 2]}"${c ? ` paint_color="${paintCode(slot(c - 1) + 1)}"` : ''}${q ? ` paint_${q > 2 ? 'seam' : 'supports'}="${paintCode(q > 2 ? q - 2 : q)}"` : ''}/>`); }
       kids.push(++id);
       res.push(`<object id="${id}" type="model" name="${esc(p.name)}" pid="1" pindex="${slot(p.slot)}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`);
       parts.push(`<part id="${id}" subtype="normal_part"><metadata key="name" value="${esc(p.name)}"/><metadata key="extruder" value="${slot(p.slot) + 1}"/>${ownMeta(p.own)}</part>`);

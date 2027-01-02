@@ -83,7 +83,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
           let painted = false, coloured = false;
           raw.codes?.forEach((code, i) => { const s = code ? stateOf(code) : 0; if (s > 0) { paint[i] = s; painted = true; } });
           let marks: Uint8Array | undefined;
-          raw.marks?.forEach((code, i) => { const s = code ? stateOf(code) : 0; if (s === 1 || s === 2) (marks ??= new Uint8Array(n))[i] = s; });
+          raw.marks?.forEach((code, i) => { const q = code?.charCodeAt(0) === 83, s = code ? stateOf(q ? code.slice(1) : code) : 0; if (s === 1 || s === 2) (marks ??= new Uint8Array(n))[i] = q ? s + 2 : s; });
           raw.props?.forEach(([tp, p1], i) => { const c = palettes.get(tp ?? pid ?? '')?.[p1]; if (c) { colors[i] = c; coloured = true; } });
           rec2.mesh = { name: rec2.name, v, t, paint: painted ? paint : undefined, marks, colors: coloured ? colors : undefined, color: own };
         }
@@ -107,6 +107,7 @@ export function parse3MF(buf: ArrayBuffer, name: string, slots = 250): ImportedO
     own.wallCount = num(v('wall_loops', 'perimeters'), 50); own.topLayers = num(v('top_shell_layers', 'top_solid_layers'), 100); own.bottomLayers = num(v('bottom_shell_layers', 'bottom_solid_layers'), 100);
     const p = v('sparse_infill_pattern', 'fill_pattern'), s = v('enable_support', 'support_material'), i = v('ironing_type', 'ironing'), f = v('fuzzy_skin');
     if (p) own.infillPattern = PATTERNS[p];
+    const flow = num(v('print_flow_ratio'), 2); if (flow && flow !== 1) own.flowRatio = Math.round(flow * 1000) / 10;
     if (s) own.support = s === '1' || s === 'true';
     if (i) own.ironing = i === 'topmost' ? 'last' : i === '0' || i === 'no ironing' ? 'off' : 'all';
     if (f) own.fuzzy = f === 'none' ? 'off' : f === 'external' ? 'outside' : 'all';

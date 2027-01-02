@@ -4,7 +4,7 @@ import { bodyOf, commitPart } from '../app/model';
 import { openSend, SendDialog } from './Send';
 import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { addSample, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
+import { addSample, addTest, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
 import { BASICS } from '../app/basics';
 import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
@@ -118,6 +118,11 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
               <div className="grid grid-cols-4 gap-1 p-1"><Basics after={close} /></div>
               <span className="mx-1 my-1 block h-px bg-line" />
               {SAMPLES.map((s) => <MenuItem key={s.id} note={s.note} onClick={() => { close(); void addSample(s.id); }}>{s.name}</MenuItem>)}
+              <span className="mx-1 my-1 block h-px bg-line" />
+              <p className="px-2.5 pb-0.5 pt-1 text-[13px] text-faint">Tune your printer</p>
+              <MenuItem note="Finds the best heat for a filament" onClick={() => { close(); void addTest('temp'); }}>Temperature tower</MenuItem>
+              <MenuItem note="Finds how much plastic to push" onClick={() => { close(); void addTest('flow'); }}>Flow tiles</MenuItem>
+              <MenuItem note="Gets rid of strings and hairs" onClick={() => { close(); void addTest('retract'); }}>Retraction test</MenuItem>
             </>
           )}
         </Menu>
@@ -128,7 +133,7 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
       <span className="flex-1" />
       {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
       <span className="flex-1" />
-      <button type="button" title="Change printer" onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 max-w-[260px] truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
+      <button type="button" title={`${printer.name}. Click to change the printer.`} onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 min-w-0 max-w-[260px] shrink truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
       {!phone && <IconButton icon={<Info size={18} />} label="About ApexSlice" onClick={about} />}
       {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
       {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
@@ -176,7 +181,7 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
   useEffect(() => { if (n && !had.current) stage.current?.home(true, true); had.current = n; }, [n, stage]);
   return (
     <div ref={host} className="absolute inset-0">
-      {fail && <p className="absolute inset-0 grid place-items-center p-8 text-center text-dim">This browser cannot start WebGL 2, which the 3D view needs. Turn on hardware acceleration or try another browser.</p>}
+      {fail && <p role="alert" className="absolute inset-x-0 top-1/2 z-20 mx-auto w-[min(400px,calc(100%-32px))] -translate-y-1/2 rounded-lg border border-line2 bg-raise p-5 text-center leading-snug">The 3D view cannot start here, because this browser has 3D graphics (WebGL 2) turned off. Turn on hardware acceleration in its settings, or open ApexSlice in another browser.</p>}
     </div>
   );
 }
@@ -187,7 +192,7 @@ const testing = (v: Stage | null) => ({
   volumes: () => get().objects.map((o) => o.parts.map((q) => geos.get(q.geo)!.volume * Math.abs(o.scale[0] * o.scale[1] * o.scale[2]))),
   save3mf: () => exportModel('3mf', 'plate'),
   /** mm² marked for and against supports */
-  markArea: () => { const a = [0, 0, 0]; for (const o of get().objects) for (const q of o.parts) if (q.sup) { const m = marksOf(q.sup), P = m.positions; m.kinds.forEach((k, t) => { const i = t * 9, u = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]]; a[k] += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; }); } return a.slice(1); },
+  markArea: () => { const a = [0, 0, 0, 0, 0]; for (const o of get().objects) for (const q of o.parts) if (q.sup) { const m = marksOf(q.sup), P = m.positions; m.kinds.forEach((k, t) => { const i = t * 9, u = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]]; a[k] += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; }); } return a.slice(1); },
   /** a small change of shape, as any modelling tool makes it */
   reshape: () => { const o = get().objects[0], p = o.parts[0], b = bodyOf(o, p); commitPart(o.id, p.id, { positions: b.positions.slice(), paint: b.paint }); },
   textFit: () => {
@@ -289,8 +294,9 @@ function BottomBar({ phone }: { phone: boolean }) {
   );
   const main = !preview || s.stale
     ? <Button tone="orange" disabled={!s.objects.length || !!s.busy} onClick={slice} className="!h-10 !px-5 text-[16px] pointer-coarse:!h-12">{preview ? 'Slice again' : 'Slice plate'}</Button> : null;
-  const send = preview && !s.stale ? <Button onClick={openSend} title="Send it to a printer on your network" className={cx('!h-10 pointer-coarse:!h-12', phone ? '!px-3' : '!px-4 text-[16px]')}><Plane size={17} />{phone ? 'Send' : 'Send to printer'}</Button> : null;
-  const save = preview && !s.stale ? <Button tone="cyan" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
+  const away = s.result?.printer.handoff ?? '', hand = preview && !s.stale && away;
+  const send = preview && !s.stale && !away ? <Button onClick={openSend} title="Send it to a printer on your network" className={cx('!h-10 pointer-coarse:!h-12', phone ? '!px-3' : '!px-4 text-[16px]')}><Plane size={17} />{phone ? 'Send' : 'Send to printer'}</Button> : null;
+  const save = hand ? <Button tone="cyan" onClick={() => void exportModel('3mf', 'plate')} title={`The ${s.result!.printer.name} needs G-code made by ${away}. Save the project and open it there.`} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? `For ${away}` : `Save for ${away}`}</Button> : preview && !s.stale ? <Button tone="cyan" onClick={() => void exportGcode()} title={gcodeName()} className="!h-10 !px-4 text-[16px] pointer-coarse:!h-12"><Download size={17} />{phone ? 'G-code' : 'Export G-code'}</Button> : null;
   if (preview) return (
     <div className="card pointer-events-auto shrink-0 p-2">
       <div className="flex items-center gap-2"><Timeline />{!phone && (main ?? <>{send}{save}</>)}</div>

@@ -6,7 +6,8 @@
  * (LayerBuf) because the fan and the minimum-layer-time slowdown need to know how long the
  * layer takes before its first line can be written.
  */
-import { brimLoops, convexHull, planTower, rectPath, skirtLoops, Tower } from './adhesion';
+import { VERSION } from './version';
+import { brimLoops, convexHull, earLoops, planTower, rectPath, skirtLoops, Tower } from './adhesion';
 import { Feat, FEATURES } from './features';
 import { boxOf, diff, EdgeIndex, ExPoly, flat, inter, Nearest, offset, Path, Paths, Pt, SCALE, simplifyClosed, toExPolys, U, union } from './geom';
 import { orderPaths, solidFill, sparseFill } from './infill';
@@ -44,14 +45,14 @@ export const filamentArea = (d: number): number => Math.PI * (d / 2) ** 2;
 /* Macro templates                                                      */
 /* ================================================================== */
 
-/** Fill {placeholders}; simple arithmetic such as {max_z+10} is allowed. Unknown names are left untouched. */
+/** Fill {placeholders}; simple arithmetic such as {min(max_z+10,bed_z)} is allowed. Unknown names are left untouched. */
 export function expand(tpl: string, vars: Record<string, string | number>): string {
   return tpl.replace(/\{([^{}]+)\}/g, (all, expr: string) => {
     const key = expr.trim();
     if (key in vars) return fmtVar(vars[key]);
-    if (!/^[\w\s.+\-*/()]+$/.test(key)) return all;
+    if (!/^[\w\s.,+\-*/()]+$/.test(key)) return all;
     let ok = true;
-    const filled = key.replace(/[a-z_]\w*/gi, (id) => { const v = vars[id]; if (typeof v !== 'number') { ok = false; return id; } return `(${v})`; });
+    const filled = key.replace(/[a-z_]\w*/gi, (id) => { if (id === 'min' || id === 'max') return id; const v = vars[id]; if (typeof v !== 'number') { ok = false; return id; } return `(${v})`; });
     const r = ok ? calc(filled) : null;
     return r === null ? all : fmtVar(r);
   });
@@ -66,6 +67,8 @@ function calc(s: string): number | null {
     if (s[i] === '-') { i++; return -atom(); }
     if (s[i] === '+') { i++; return atom(); }
     if (s[i] === '(') { i++; const v = sum(); ws(); if (s[i++] !== ')') throw 0; return v; }
+    const f = /^(min|max)\(/.exec(s.slice(i));
+    if (f) { i += f[0].length; const a = sum(); ws(); if (s[i++] !== ',') throw 0; const b = sum(); ws(); if (s[i++] !== ')') throw 0; return f[1] === 'min' ? Math.min(a, b) : Math.max(a, b); }
     const m = /^\d*\.?\d+(e[+-]?\d+)?/i.exec(s.slice(i));
     if (!m) throw 0;
     i += m[0].length;
@@ -102,8 +105,12 @@ export interface LayerEvent {
   kind: 'pause' | 'swap'; tool: number | null;
 }
 
+/** From `z` on, print at another temperature or with another retraction. */
+export interface Tune { z: number; temp?: number; retract?: number }
+
 export interface GenInput {
   objects: SlicedObject[];
+  tune?: Tune[];
   events?: LayerEvent[];
   /** per object, per layer */
   supports: SupportLayer[][];
@@ -131,7 +138,7 @@ interface Style { feat: Feat; speed: number; accel: number; flow: number; slow: 
 export function generate(inp: GenInput): GenOutput { return new GcodeWriter(inp).run(); }
 
 class GcodeWriter {
-  private P: Process; private readonly M: Printer; private readonly F: Filament[];
+  private P: Process; private M: Printer; private F: Filament[];
   private readonly n: number;
   private buf = new LayerBuf();
 
@@ -158,6 +165,8 @@ class GcodeWriter {
   /** stops before a layer, and the filament everything is printed with from there on (−1 = as assigned) */
   private stops = new Map<number, LayerEvent[]>();
   private only: Int16Array;
+  /** filaments and machine before a calibration test changes them by height */
+  private F0: Filament[]; private M0: Printer; private tune: Tune[]; private tuned: Tune | null = null;
   private rings: (Path | null)[] = []; private broken = 0;
 
   private out: string[] = [];
@@ -167,7 +176,8 @@ class GcodeWriter {
   constructor(private inp: GenInput) {
     this.P = inp.process; this.M = inp.printer;
     this.F = Array.from({ length: Math.max(inp.filaments.length, 16) }, (_, i) => inp.filaments[i] ?? inp.filaments[0]);
-    this.n = inp.grid.count;
+    this.n = inp.grid.count; this.F0 = this.F; this.M0 = this.M;
+    this.tune = [...(inp.tune ?? [])].sort((a, b) => a.z - b.z);
     this.seams = inp.objects.map(() => new SeamTracker());
     this.only = new Int16Array(this.n).fill(-1);
     for (const e of [...(inp.events ?? [])].sort((a, b) => a.z - b.z)) {
@@ -192,7 +202,7 @@ class GcodeWriter {
     // Purging onto a tower pays off when filaments alternate; a change that lasts is flushed by the printer's own macro.
     const tower = P.primeTower && plan.maxChanges > 0 && plan.order.some((l) => l.length > 1) ? planTower(plan.maxChanges, reach, M, P, U(P.lineWidth)) : null;
     const all = tower ? union(foot, [rectPath(tower.x, tower.y, tower.x + tower.w, tower.y + tower.d)]) : foot;
-    const brim = P.adhesion === 'brim' && foot.length ? brimLoops(foot, P, w1) : [];
+    const brim = P.adhesion === 'brim' && foot.length ? brimLoops(foot, P, w1) : P.adhesion === 'ears' && foot.length ? earLoops(foot, P, w1) : [];
     const skirt = P.adhesion === 'skirt' && all.length ? skirtLoops(all, P, w1) : [];
     this.tool = plan.first;
 
@@ -264,6 +274,7 @@ class GcodeWriter {
 
     if (P.objectLabels || inp.objects.length > 1) this.text(`; printing layer ${i + 1} of ${this.n}`);
     for (const e of this.stops.get(i) ?? []) this.halt(e);
+    if (this.tune.length) this.retune(i);
     const ring = this.rings[i];
     if (ring) { this.spiral(ring, i); this.commit(); return; }
     const startTool = this.tool;
@@ -296,6 +307,16 @@ class GcodeWriter {
       }
     });
     this.commit();
+  }
+
+  /** Calibration tests: another temperature, retraction or flow from this height on. */
+  private retune(i: number): void {
+    const z = this.zTop - this.h, t = this.tune.filter((q) => q.z <= z + this.h / 2).pop() ?? null;
+    if (t === this.tuned || !t) return;
+    this.tuned = t;
+    if (t.temp !== undefined) { this.F = this.F0.map((f) => ({ ...f, temp: t.temp!, tempFirst: i ? f.tempFirst : t.temp! })); this.text(`M104 S${t.temp}`); }
+    if (t.retract !== undefined) this.M = { ...this.M0, retractLength: t.retract, wipeDistance: 0 };
+    this.text(`; test step from Z ${num(t.z, 2)}: ${t.temp !== undefined ? `${t.temp} C` : `retract ${t.retract} mm`}`);
   }
 
   /** Stop for the user. Whatever the macro does with the head, printing resumes with an explicit move. */
@@ -366,7 +387,7 @@ class GcodeWriter {
     const ifaceHere = !!s?.iface.length && (ifTool > 0 ? this.slot(ifTool - 1, i) === tool : firstTool);
     if (!regions.length && !baseHere && !ifaceHere) return;
     const name = objectName(o, k);
-    if (P.objectLabels) this.text(this.M.flavor === 'klipper' ? `EXCLUDE_OBJECT_START NAME=${name}` : `; printing object ${name}`);
+    if (P.objectLabels) this.text(this.M.flavor === 'klipper' && !this.M.plain ? `EXCLUDE_OBJECT_START NAME=${name}` : `; printing object ${name}`);
     if (baseHere) this.support(s, i);
     if (ifaceHere) this.iface(s, i);
     const plate = this.P;
@@ -384,7 +405,7 @@ class GcodeWriter {
       }
     }
     this.P = plate;
-    if (P.objectLabels) this.text(this.M.flavor === 'klipper' ? `EXCLUDE_OBJECT_END NAME=${name}` : `; stop printing object ${name}`);
+    if (P.objectLabels) this.text(this.M.flavor === 'klipper' && !this.M.plain ? `EXCLUDE_OBJECT_END NAME=${name}` : `; stop printing object ${name}`);
   }
 
   /* ---------------------------------------------------------------- */
@@ -415,7 +436,7 @@ class GcodeWriter {
     }
     const printLoop = (l: WallLoop): void => {
       const isOuter = l.depth === 0;
-      const spot = isOuter ? this.seams[k].pick(l.pts, l.hole, P.seam, this.pos) : closest(l.pts, this.pos);
+      const spot = isOuter ? this.seams[k].pick(l.pts, l.hole, P.seam, this.pos, inp.objects[k].seam?.[i], inp.objects[k].noSeam?.[i]) : closest(l.pts, this.pos);
       const r = rotateTo(l.pts, l.ws, spot), rough = isOuter && !first && (P.fuzzy === 'all' || (P.fuzzy === 'outside' && !l.hole)) ? this.fuzz(r.pts, r.ws) : r;
       this.wall(rough.pts, rough.ws ?? l.w, isOuter ? outer : inner, comb, below, isOuter);
     };
@@ -451,7 +472,7 @@ class GcodeWriter {
           if (d1 < bd) { bd = d1; bi = q; rev = true; }
         });
         const b = todo.splice(bi, 1)[0];
-        if (b.closed) { const r = rotateTo(b.pts, b.w, st.feat === Feat.Outer ? this.seams[k].pick(b.pts, false, P.seam, this.pos) : closest(b.pts, this.pos)); this.wall(r.pts, r.ws!, st, comb, below, st.feat === Feat.Outer); }
+        if (b.closed) { const r = rotateTo(b.pts, b.w, st.feat === Feat.Outer ? this.seams[k].pick(b.pts, false, P.seam, this.pos, inp.objects[k].seam?.[i], inp.objects[k].noSeam?.[i]) : closest(b.pts, this.pos)); this.wall(r.pts, r.ws!, st, comb, below, st.feat === Feat.Outer); }
         else this.open(rev ? b.pts.slice().reverse() : b.pts, rev ? b.w.slice().reverse() : b.w, st, comb);
       }
     };
@@ -693,10 +714,10 @@ class GcodeWriter {
     const len = Math.hypot(p.x - this.pos.x, p.y - this.pos.y) / SCALE;
     if (len < 0.0008) return;
     const f = this.F[this.tool], wmm = w / SCALE;
-    const flow = st.flow * f.flow;
+    const flow = (st.flow * f.flow * this.P.flowRatio) / 100;
     const e = extrusionLength(len, wmm, this.h, f.diameter) * flow;
     // Volumetric ceiling: speed · width · height may not exceed what the hotend can melt.
-    const vmax = f.maxFlow / Math.max(1e-6, wmm * this.h * flow);
+    const vmax = (this.M.hotendFlow ? Math.min(f.maxFlow, this.M.hotendFlow) : f.maxFlow) / Math.max(1e-6, wmm * this.h * flow);
     this.buf.push(K.Print, p.x, p.y, this.z, e, Math.min(st.speed, vmax, this.M.maxSpeed), st.accel, st.slow ? 1 : 0);
     this.pos = p;
   }
@@ -871,7 +892,7 @@ class GcodeWriter {
       this.out.push(o.join('\n') + '\n'); o.length = 0;
       this.marks.push({ chunk: this.out.length, at: this.total });
       this.out.push('');
-      if (M.flavor === 'klipper') o.push(`SET_PRINT_STATS_INFO CURRENT_LAYER=${i + 1}`);
+      if (M.flavor === 'klipper' && !M.plain) o.push(`SET_PRINT_STATS_INFO CURRENT_LAYER=${i + 1}`);
     }
     if (!P.relativeE) { o.push('G92 E0'); this.eAbs = 0; this.eErr = 0; }
     if (i === 1) {
@@ -939,21 +960,21 @@ class GcodeWriter {
     const { P, M, F, inp } = this;
     if (foot.length) { const b = boxOf(foot); this.area = { min_x: b.x0 / SCALE, min_y: b.y0 / SCALE, max_x: b.x1 / SCALE, max_y: b.y1 / SCALE }; }
     const used = [...new Set(plan.order.flat())].sort((a, b) => a - b);
-    const o: string[] = [`; generated by ApexSlice 1.3 on ${inp.stamp}`, `; printer: ${oneLine(M.name)}`, `; process: ${oneLine(P.name)}`,
+    const o: string[] = [`; generated by ApexSlice ${VERSION} on ${inp.stamp}`, `; printer: ${oneLine(M.name)}`, `; process: ${oneLine(P.name)}`,
       `; filament: ${used.map((t) => `T${t} ${oneLine(F[t].name)}`).join(' | ')}`, `; total layers count = ${this.n}`, `; flavor: ${M.flavor}`, ''];
     if (P.thumbnails) for (const t of inp.thumbnails ?? []) {
       o.push(';', `; thumbnail begin ${t.w}x${t.h} ${t.png.length}`);
       for (let i = 0; i < t.png.length; i += 78) o.push(`; ${t.png.slice(i, i + 78)}`);
       o.push('; thumbnail end', ';', '');
     }
-    if (P.objectLabels && M.flavor === 'klipper') inp.objects.forEach((ob, k) => {
+    if (P.objectLabels && M.flavor === 'klipper' && !M.plain) inp.objects.forEach((ob, k) => {
       const pts = ob.layers.flatMap((l) => l.outline).flat();
       if (pts.length < 3) return;
       const hull = simplifyClosed(convexHull(pts), U(0.2)), b = boxOf([hull]);
       o.push(`EXCLUDE_OBJECT_DEFINE NAME=${objectName(ob, k)} CENTER=${num((b.x0 + b.x1) / 2 / SCALE, 3)},${num((b.y0 + b.y1) / 2 / SCALE, 3)} POLYGON=[${hull.map((q) => `[${num(q.x / SCALE, 3)},${num(q.y / SCALE, 3)}]`).join(',')}]`);
     });
     o.push(';TYPE:Custom');
-    if (M.flavor === 'klipper' && P.progress) o.push(`SET_PRINT_STATS_INFO TOTAL_LAYER=${this.n}`);
+    if (M.flavor === 'klipper' && !M.plain && P.progress) o.push(`SET_PRINT_STATS_INFO TOTAL_LAYER=${this.n}`);
     this.zTop = inp.grid.top[0] ?? 0;
     o.push(expand(M.startGcode, this.vars()));
     // Multi-filament machines: select the first filament unless the start G-code already uses {tool}.

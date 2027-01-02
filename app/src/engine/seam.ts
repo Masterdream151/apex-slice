@@ -25,7 +25,28 @@ export class SeamTracker {
     return (x >>> 0) / 4294967296;
   }
 
-  pick(loop: Path, hole: boolean, mode: SeamMode, from: Pt): SeamSpot {
+  /** `want`, `avoid`: where seams were painted on this layer, as points close together. */
+  pick(loop: Path, hole: boolean, mode: SeamMode, from: Pt, want?: Pt[], avoid?: Pt[]): SeamSpot {
+    const painted = want?.length ? this.painted(loop, want) : null;
+    if (painted) { this.cur.push({ x: painted.x, y: painted.y }); return painted; }
+    let spot = this.free(loop, hole, mode, from);
+    if (avoid?.length && near(avoid, spot, U(1))) { // the closest place that is allowed
+      const L = loop.length; let best: SeamSpot | null = null, bd = Infinity;
+      for (let i = 0; i < L; i++) { const a = loop[i], b = loop[(i + 1) % L], parts = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / U(0.5))); for (let q = 0; q < parts; q++) { const t = q / parts, p = { x: Math.round(a.x + (b.x - a.x) * t), y: Math.round(a.y + (b.y - a.y) * t) }, d = Math.hypot(p.x - spot.x, p.y - spot.y); if (d < bd && !near(avoid, p, U(1))) { bd = d; best = { edge: i, t, ...p }; } } }
+      if (best) spot = best;
+    }
+    this.cur.push({ x: spot.x, y: spot.y });
+    return spot;
+  }
+  /** Inside the painted stretch: above the seam below, or in its middle. */
+  private painted(loop: Path, want: Pt[]): SeamSpot | null {
+    const on = want.map((p) => ({ p, c: closest(loop, p) })).filter(({ p, c }) => Math.hypot(c.x - p.x, c.y - p.y) < U(0.9)).map((q) => q.c);
+    if (!on.length) return null;
+    const last = this.prev.reduce<Pt | null>((b, p) => (Math.min(...on.map((c) => Math.hypot(c.x - p.x, c.y - p.y))) < U(1.5) ? p : b), null);
+    const at = last ?? { x: on.reduce((a, c) => a + c.x, 0) / on.length, y: on.reduce((a, c) => a + c.y, 0) / on.length };
+    return on.reduce((a, c) => (Math.hypot(c.x - at.x, c.y - at.y) < Math.hypot(a.x - at.x, a.y - at.y) ? c : a));
+  }
+  private free(loop: Path, hole: boolean, mode: SeamMode, from: Pt): SeamSpot {
     const n = loop.length;
     const vertex = (i: number): SeamSpot => ({ edge: i, t: 0, x: loop[i].x, y: loop[i].y });
     let spot: SeamSpot;
@@ -67,7 +88,6 @@ export class SeamTracker {
         } else spot = vertex(this.sharpest(loop, hole));
       }
     }
-    this.cur.push({ x: spot.x, y: spot.y });
     return spot;
   }
 
@@ -92,6 +112,7 @@ export class SeamTracker {
     return bi;
   }
 }
+const near = (l: Pt[], p: Pt, r: number): boolean => l.some((q) => Math.abs(q.x - p.x) < r && Math.abs(q.y - p.y) < r && Math.hypot(q.x - p.x, q.y - p.y) < r);
 const hidden = (t: number): number => (t < 0 ? -t * 1.4 : t);
 
 /** Turning angle at vertex i measured over ~0.4 mm on both sides. Positive = convex (solid on the left). */

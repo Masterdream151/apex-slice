@@ -58,7 +58,10 @@ export function supSkin(p: ScenePart): { skin: Skin; mark: Uint8Array } {
   const skin = new Skin(p.geo).fork();
   return { skin, mark: s ? onto(s, skin)[0] : new Uint8Array(skin.capacity) };
 }
-export function clearMarks(): void {
+/** Take one sort of paint off: that for supports, or that for seams. */
+export function clearMarks(what: 'support' | 'seam' = 'support'): void {
+  const gone = (k: number): boolean => (what === 'support' ? k === 1 || k === 2 : k > 2);
+  const without = (q?: Sup): Sup | undefined => { if (!q?.mark.some(gone)) return q; const mark = q.mark.map((k) => (gone(k) ? 0 : k)); return mark.some((k) => k) ? { ...q, mark } : undefined; };
   const s = get(), all = s.objects.some((o) => s.selected.includes(o.id)) ? s.selected : s.objects.map((o) => o.id);
-  if (s.objects.some((o) => all.includes(o.id) && o.parts.some((p) => p.sup))) edit(s.objects.map((o) => (all.includes(o.id) ? { ...o, parts: o.parts.map((p) => ({ ...p, sup: undefined })) } : o)));
+  if (s.objects.some((o) => all.includes(o.id) && o.parts.some((p) => p.sup?.mark.some(gone)))) edit(s.objects.map((o) => (all.includes(o.id) ? { ...o, parts: o.parts.map((p) => ({ ...p, sup: without(p.sup) })) } : o)));
 }

@@ -2,6 +2,7 @@
 import SliceWorker from '../engine/worker?worker&inline';
 import type { WorkerReply, WorkerRequest } from '../engine/worker';
 import { Feat } from '../engine/features';
+import { tunesOf } from './calib';
 import { marksOf } from './marks';
 import { skinOf } from './paint';
 import { get, isOutside, matrixOf, movesIn, Result, SceneObject, ScenePart, set, toast, typing } from './store';
@@ -52,6 +53,7 @@ export function slice(): void {
         parts: o.parts.filter((p) => !p.hidden).map((p) => ({ name: p.name, positions: soup(p), matrix: matrixOf(o).elements.slice(), slot: Math.min(p.slot, filaments.length - 1), paint: p.paint, own: o.own || p.own ? { ...o.own, ...p.own } : undefined, marks: p.sup && marksOf(p.sup) })),
       })),
       printer, filaments, process, thumbnails: thumbs, events: s.events.filter((e) => e.tool === null || e.tool < filaments.length),
+      tune: tunesOf(s.objects.filter((o) => o.test && o.scale[2] === 1 && Math.hypot(o.quat[0], o.quat[1]) < 1e-3).map((o) => o.test!)),
       stamp: `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
     },
   }, (m) => {

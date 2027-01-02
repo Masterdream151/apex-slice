@@ -8,7 +8,7 @@
  */
 import { Inflate } from 'fflate';
 
-export interface RawMesh { v: Float32Array; t: Uint32Array; /** filament painted on each triangle, as the slicer coded it */ codes?: (string | undefined)[]; /** the same for support paint */ marks?: (string | undefined)[]; /** property group and first index of a triangle, where given */ props?: Map<number, [string | null, number]> }
+export interface RawMesh { v: Float32Array; t: Uint32Array; /** filament painted on each triangle, as the slicer coded it */ codes?: (string | undefined)[]; /** the same for support paint, and with an S in front for seam paint */ marks?: (string | undefined)[]; /** property group and first index of a triangle, where given */ props?: Map<number, [string | null, number]> }
 
 class Grow<T extends Float32Array | Uint32Array> {
   n = 0;
@@ -97,7 +97,7 @@ export class ModelScan {
       const c = b[local];
       if (this.where === 'vertices') { if (n - local === 1) { if (c === 120) x = num(b, from, i); else if (c === 121) y = num(b, from, i); else if (c === 122) z = num(b, from, i); } }
       else if (n - local === 2 && c === 118) { const v = num(b, from, i), k = b[local + 1]; if (k === 49) x = v; else if (k === 50) y = v; else if (k === 51) z = v; }
-      else { const w = this.name(b, local, n); if (w === 'p1') p1 = num(b, from, i); else if (w === 'pid') pid = this.name(b, from, i); else if ((w === 'paint_color' || w === 'mmu_segmentation') && i > from) code = i - from < 6 ? this.name(b, from, i) : word(b, from, i); else if ((w === 'paint_supports' || w === 'custom_supports') && i > from) sup = i - from < 6 ? this.name(b, from, i) : word(b, from, i); }
+      else { const w = this.name(b, local, n); if (w === 'p1') p1 = num(b, from, i); else if (w === 'pid') pid = this.name(b, from, i); else if ((w === 'paint_color' || w === 'mmu_segmentation') && i > from) code = i - from < 6 ? this.name(b, from, i) : word(b, from, i); else if ((w === 'paint_supports' || w === 'custom_supports') && i > from) sup = i - from < 6 ? this.name(b, from, i) : word(b, from, i); else if ((w === 'paint_seam' || w === 'custom_seam') && i > from) sup ??= `S${word(b, from, i)}`; }
       i++;
     }
     if (this.where === 'vertices') { this.v.push(x, y, z); return; }

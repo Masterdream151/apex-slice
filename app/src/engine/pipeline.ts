@@ -1,6 +1,6 @@
 /** pipeline.ts: runs all stages in order and reports progress. Free of DOM and worker APIs, so it also runs in Node. */
 import { areaOf, boxOf, hashPaths, inter, Paths, SCALE, U, union } from './geom';
-import { generate, GenOutput, LayerEvent, limitsOf } from './generate';
+import { generate, GenOutput, LayerEvent, limitsOf, Tune } from './generate';
 import { MeshStats } from './mesh';
 import { parseGcode, Preview } from './parse';
 import { coarse, computeSkins, computeWalls, LayerGrid, layerGrid, meshOf, moveObject, ObjectInput, sliceObject, SlicedObject } from './regions';
@@ -11,7 +11,7 @@ export interface SliceJob {
   objects: ObjectInput[];
   printer: Printer; filaments: Filament[]; process: Process;
   thumbnails?: { w: number; h: number; png: string }[];
-  events?: LayerEvent[];
+  events?: LayerEvent[]; tune?: Tune[];
   stamp: string;
 }
 export interface SliceReport {
@@ -89,7 +89,7 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   s5.end();
 
   const s6 = stage('Writing G-code', 'gcode');
-  const gen = generate({ objects: objs, supports, grid, printer: M, filaments: F, process: P, thumbnails: job.thumbnails, events: job.events, stamp: job.stamp, onProgress: s6.at });
+  const gen = generate({ objects: objs, supports, grid, printer: M, filaments: F, process: P, thumbnails: job.thumbnails, events: job.events, tune: job.tune, stamp: job.stamp, onProgress: s6.at });
   // Totals are appended in the PrusaSlicer dialect, which Klipper front-ends know how to read.
   const enc = new TextEncoder();
   const pieces = gen.chunks.map((c) => enc.encode(c));

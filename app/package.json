@@ -1,14 +1,14 @@
 {
   "name": "apexslice",
   "private": true,
-  "version": "1.9.0",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/text.ts && tsx test/model.ts && tsx test/pieces.ts && tsx test/check.ts",
+    "test": "tsx test/text.ts && tsx test/model.ts && tsx test/pieces.ts && tsx test/extras.ts && tsx test/check.ts",
     "site": "npm run build && node scripts/site.mjs"
   },
   "dependencies": {

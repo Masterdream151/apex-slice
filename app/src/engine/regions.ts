@@ -9,7 +9,7 @@
  *                                                                   └─ sparse
  */
 import {
-  areaOf, diff, ExPoly, flat, hashPaths, inter, offset, offset2, opening, Path, Paths, SCALE, simplifyAll, thicken, toExPolys, U, union,
+  areaOf, diff, ExPoly, flat, hashPaths, inter, offset, offset2, opening, Path, Paths, Pt, SCALE, simplifyAll, thicken, toExPolys, U, union,
 } from './geom';
 import { IndexedMesh, buildMesh, MeshStats } from './mesh';
 import { sliceMesh } from './slice';
@@ -28,12 +28,12 @@ export interface PartInput {
   paint?: Uint8Array;
   /** settings of this part that differ from the plate's */
   own?: Own;
-  /** triangles painted for supports, local space: 1 = put support under it, 2 = keep support away */
+  /** painted triangles, local space: 1 = put support under it, 2 = keep support away, 3 = seam here, 4 = no seam here */
   marks?: Marks;
 }
 export interface Marks { positions: Float32Array; kinds: Uint8Array }
 /** What one object or piece may set for itself. Layer heights are shared by the whole plate. */
-export const OWN_KEYS = ['infillDensity', 'infillPattern', 'wallCount', 'topLayers', 'bottomLayers', 'support', 'ironing', 'fuzzy'] as const;
+export const OWN_KEYS = ['infillDensity', 'infillPattern', 'wallCount', 'topLayers', 'bottomLayers', 'support', 'ironing', 'fuzzy', 'flowRatio'] as const;
 export type Own = Partial<Pick<Process, (typeof OWN_KEYS)[number]>>;
 export interface ObjectInput { id: string; name: string; parts: PartInput[] }
 
@@ -124,6 +124,8 @@ export interface SlicedObject {
   sets: Process[];
   /** surface painted for supports that lies between the middle of the layer below and that of this one */
   add?: Paths[]; block?: Paths[];
+  /** points on the walls painted for seams, per layer, and where none may be */
+  seam?: Pt[][]; noSeam?: Pt[][];
   stats: MeshStats[];
   gapsClosed: number;
 }
@@ -217,7 +219,29 @@ export function sliceObject(obj: ObjectInput, meshes: IndexedMesh[], grid: Layer
     });
   }
   const has = (kind: number): boolean => obj.parts.some((q) => q.marks?.kinds.includes(kind));
-  return { id: obj.id, name: obj.name, layers, sets, stats: meshes.map((m) => m.stats), gapsClosed, add: has(1) ? markedAreas(obj.parts, 1, grid) : undefined, block: has(2) ? markedAreas(obj.parts, 2, grid) : undefined };
+  return { id: obj.id, name: obj.name, layers, sets, stats: meshes.map((m) => m.stats), gapsClosed, add: has(1) ? markedAreas(obj.parts, 1, grid) : undefined, block: has(2) ? markedAreas(obj.parts, 2, grid) : undefined, seam: has(3) ? markedLines(obj.parts, 3, grid) : undefined, noSeam: has(4) ? markedLines(obj.parts, 4, grid) : undefined };
+}
+
+/** Where the middle of each layer crosses painted walls: points half a millimetre apart. */
+function markedLines(parts: PartInput[], kind: number, grid: LayerGrid): Pt[][] {
+  const out: Pt[][] = Array.from({ length: grid.count }, () => []), { mid } = grid;
+  for (const q of parts) if (q.marks) {
+    const V = transform(q.marks.positions, q.matrix);
+    for (let t = 0; t < q.marks.kinds.length; t++) {
+      if (q.marks.kinds[t] !== kind) continue;
+      const v = [0, 1, 2].map((k) => [V[t * 9 + k * 3], V[t * 9 + k * 3 + 1], V[t * 9 + k * 3 + 2]]), z0 = Math.min(v[0][2], v[1][2], v[2][2]), z1 = Math.max(v[0][2], v[1][2], v[2][2]);
+      let lo = 0, hi = grid.count;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (mid[m] >= z0) hi = m; else lo = m + 1; }
+      for (let i = lo; i < grid.count && mid[i] <= z1; i++) {
+        const c: number[][] = [];
+        for (let k = 0; k < 3; k++) { const a = v[k], b = v[(k + 1) % 3]; if (a[2] <= mid[i] !== b[2] <= mid[i]) { const s = (mid[i] - a[2]) / (b[2] - a[2]); c.push([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]); } }
+        if (c.length < 2) continue;
+        const n = Math.max(1, Math.ceil(Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]) / 0.5));
+        for (let s = 0; s <= n; s++) out[i].push({ x: U(c[0][0] + ((c[1][0] - c[0][0]) * s) / n), y: U(c[0][1] + ((c[1][1] - c[0][1]) * s) / n) });
+      }
+    }
+  }
+  return out;
 }
 
 /** Painted triangles as seen from above, cut into the bands between the middles of neighbouring layers. */
@@ -485,7 +509,7 @@ export function moveObject(o: SlicedObject, dx: number, dy: number): SlicedObjec
       })),
     })),
   }));
-  return { ...o, layers, add: o.add?.map(all), block: o.block?.map(all) };
+  return { ...o, layers, add: o.add?.map(all), block: o.block?.map(all), seam: o.seam?.map(path), noSeam: o.noSeam?.map(path) };
 }
 
 /** Coarser outlines for support clearance tests, where 50 µm accuracy is plenty. */

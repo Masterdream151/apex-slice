@@ -9,6 +9,7 @@ import { ImportedObject } from '../io/types';
 import { OutObject, write3MF, writeSTL } from '../io/write';
 import { loadSample, SampleId } from '../samples';
 import { arrange } from './arrange';
+import { flowTiles, PrintTest, retractTower, tempTower, TestKind } from './calib';
 import { centre, footprint, geos, register, shells, uid } from './geometry';
 import type { TextConfig } from '../geometry/textBuilder';
 import { bodyOf, busy, solid } from './model';
@@ -19,16 +20,16 @@ import { axis, moveText, scaleText } from './textframe';
 import { savedText, saveFile } from './save';
 import { hooks, openGcode } from './slicer';
 import { twin } from './text';
-import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing } from './store';
+import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, patchFilament, patchPrinter, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing } from './store';
 
 /** Turn an imported mesh into a plate object, centred on the bed and resting at Z = 0. */
-export function addObject(src: ImportedObject, opts: { sample?: string; select?: boolean } = {}): SceneObject {
+export function addObject(src: ImportedObject, opts: { sample?: string; select?: boolean; test?: PrintTest } = {}): SceneObject {
   const { size, mid } = centre(src);
   const { printer, objects } = get();
   const slots = Math.max(1, printer.slots);
   const drop = get().autoDrop;
   let o: SceneObject = {
-    id: uid('o'), name: src.name, sample: opts.sample,
+    id: uid('o'), name: src.name, sample: opts.sample, test: opts.test,
     own: src.own,
     parts: src.parts.map((p) => { const geo = register(p.positions); return { id: uid('p'), name: p.name, geo, slot: Math.min(p.slot ?? 0, slots - 1), paint: p.paint, sup: p.marks && { geo, mark: p.marks }, own: p.own, words: p.words }; }),
     pos: [printer.bedX / 2, printer.bedY / 2, drop || opts.sample ? size.z / 2 : mid.z], quat: [0, 0, 0, 1], scale: [1, 1, 1],
@@ -66,6 +67,24 @@ export async function addSample(id: SampleId, replace = false): Promise<void> {
   const src = await loadSample(id);
   if (replace) set({ objects: [], selected: [] });
   addObject({ name: src.name, parts: src.parts.map((p) => ({ ...p })) }, { sample: id, select: !replace });
+}
+
+/** Put a calibration print on the plate. */
+export async function addTest(kind: TestKind): Promise<void> {
+  if (get().printer.handoff && kind !== 'flow') { toast(`This test changes the printer while it prints, and the ${get().printer.name} gets its G-code from ${get().printer.handoff}. Use the calibration tests in there for this one.`, 'warn', 9000); return; }
+  const s = get(), f = s.filaments[0], m = kind === 'temp' ? tempTower(f.temp) : kind === 'retract' ? retractTower(s.printer.retractLength) : flowTiles();
+  if (s.objects.length && s.objects.every((o) => o.sample === 'benchy') && s.objects.length === 1) set({ objects: [], selected: [] });
+  const parts = await busy('Making the test', async () => { const out = []; for (const p of m.parts) out.push({ name: p.name, own: p.own, positions: (await solid({ op: 'join', base: { positions: p.solids[0] }, tools: p.solids.slice(1).map((positions) => ({ positions })) })).parts[0].positions }); return out; });
+  addObject({ name: m.name, parts }, { test: m.test });
+  const more = get().objects.length > 1;
+  toast(`${kind === 'temp' ? `The tower prints hottest at the bottom, 5 °C cooler with every step, in ${f.name}.` : kind === 'retract' ? 'Retraction grows with every step up.' : 'Each tile gets a little more plastic than the one before.'} Slice, print, then click it here and pick the best number.${more && kind !== 'flow' ? ' Everything else on this plate would change along with it, so print it alone.' : ''}`, more && kind !== 'flow' ? 'warn' : 'good', 11000);
+}
+/** The best step of a test becomes the setting. */
+export function applyTest(o: SceneObject, v: number): void {
+  const s = get(), slot = Math.min(o.parts[0].slot, s.filaments.length - 1), f = s.filaments[slot];
+  if (o.test?.kind === 'temp') { patchFilament(slot, { temp: v, tempFirst: Math.max(v, Math.min(f.tempFirst, v + 5)) }); toast(`${f.name} now prints at ${v} °C.`, 'good'); }
+  else if (o.test?.kind === 'retract') { patchPrinter({ retractLength: v }); toast(`Retraction is now ${v} mm.`, 'good'); }
+  else if (o.test) { const flow = Math.round(f.flow * v * 10) / 1000; patchFilament(slot, { flow }); toast(`Flow of ${f.name} is now ${Math.round(flow * 1000) / 10} %.`, 'good'); }
 }
 
 type Kind = 'stl' | 'obj' | '3mf' | 'gcode' | 'json';

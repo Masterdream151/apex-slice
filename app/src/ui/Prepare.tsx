@@ -5,7 +5,7 @@ import { hooks } from '../app/slicer';
 import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2, Grid2x2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
+import { applyTest, autoArrange, clearPaint, cloneSelected, exportModel, mirror, removeSelected, resetTransform, rotateBy, setPartSlot, splitSelected } from '../app/actions';
 import { group, join, subtract } from '../app/combine';
 import { clearMarks } from '../app/marks';
 import { HollowEntry, HollowIcon, HollowPanel } from './HollowPanel';
@@ -295,13 +295,14 @@ function ScalePanel({ o }: { o: SceneObject }) {
 }
 
 const MARKS: readonly (readonly [string, React.ReactNode, string])[] = [['1', <><span className="size-3 rounded-sm bg-[#39ff88]" />Add</>, 'Put support under this surface'], ['2', <><span className="size-3 rounded-sm bg-[#ff5a67]" />Block</>, 'Keep automatic support away from this surface'], ['0', <><Eraser size={14} />Erase</>, 'Take the paint off again']];
+const SEAMS: readonly (readonly [string, React.ReactNode, string])[] = [['3', <><span className="size-3 rounded-sm bg-[#3c78ff]" />Here</>, 'Put the seam on this part of the wall'], ['4', <><span className="size-3 rounded-sm bg-[#ff8c14]" />Not here</>, 'Keep the seam away from this part of the wall'], ['0', <><Eraser size={14} />Erase</>, 'Take the paint off again']];
 function PaintPanel() {
-  const b = useApp((s) => s.brush), fil = useApp((s) => s.filaments), auto = useApp((s) => s.process.support), sup = b.what === 'support';
+  const b = useApp((s) => s.brush), fil = useApp((s) => s.filaments), auto = useApp((s) => s.process.support), sup = b.what === 'support', seam = b.what === 'seam';
   const put = (d: Partial<typeof b>): void => set({ brush: { ...b, ...d } });
   return (
     <div className="space-y-2">
-      <Segmented value={b.what} onChange={(what) => put(what === 'support' ? { what, kind: 'brush' } : { what })} options={[['color', 'Filaments'], ['support', 'Supports']]} />
-      {sup ? <Segmented value={String(b.mark)} onChange={(v) => put({ mark: Number(v) as 0 | 1 | 2 })} options={MARKS} className="[&_button]:px-1" /> : <div className="grid grid-cols-4 gap-1.5">
+      <Segmented value={b.what} onChange={(what) => put(what === 'color' ? { what } : { what, kind: 'brush', mark: what === 'seam' ? 3 : 1 })} options={[['color', 'Filaments'], ['support', 'Supports'], ['seam', 'Seam']]} className="[&_button]:px-1" />
+      {sup ? <Segmented value={String(b.mark)} onChange={(v) => put({ mark: Number(v) as 0 | 1 | 2 })} options={MARKS} className="[&_button]:px-1" /> : seam ? <Segmented value={String(b.mark)} onChange={(v) => put({ mark: Number(v) as 0 | 3 | 4 })} options={SEAMS} className="[&_button]:px-1" /> : <div className="grid grid-cols-4 gap-1.5">
         {fil.map((f, i) => <button key={i} type="button" aria-pressed={b.slot === i} title={f.name} onClick={() => put({ slot: i })} className={cx('flex h-9 items-center justify-center gap-1 rounded-md border pointer-coarse:h-11', b.slot === i ? 'border-cyan bg-raise' : 'border-line hover:border-line2')}><Swatch color={f.color} />T{i}</button>)}
       </div>}
       <Segmented value={b.kind} onChange={(v) => put({ kind: v })} options={[['fill', <><PaintBucket size={14} />Fill</>], ['brush', <><Brush size={14} />Brush</>]]} />
@@ -309,8 +310,8 @@ function PaintPanel() {
         ? <Line label="Stop at edges over" id="ba"><NumberField id="ba" className="w-20" value={b.angle} min={1} max={180} step={5} digits={0} unit="°" onChange={(v) => put({ angle: v })} /></Line>
         : <Line label="Brush radius" id="br"><NumberField id="br" className="w-20" value={b.radius} min={0.2} max={50} step={0.5} unit="mm" onChange={(v) => put({ radius: v })} /></Line>}
       {sup && <Line label="Automatic supports too" id="bauto"><Toggle id="bauto" value={auto} onChange={(support) => patchProcess({ support })} /></Line>}
-      {sup ? <p className="text-[13px] leading-snug text-faint">{b.mark === 2 && !auto ? 'Block only matters while automatic supports are on.' : 'Paint undersides. Green gets support, red stays free of it. Yellow surfaces lean far enough to need some. Slice to see the result.'}</p> : <p className="text-[13px] leading-snug text-faint">{b.kind === 'fill' ? 'Colors the surface up to the next edge or painted border.' : matchMedia('(pointer: coarse)').matches ? 'Drag over the part to paint.' : 'Drag over the part. The [ and ] keys resize the brush.'} Color goes as deep as the walls.</p>}
-      <Button className="w-full" onClick={sup ? clearMarks : clearPaint}>{sup ? 'Clear support paint' : 'Clear paint'}</Button>
+      {sup ? <p className="text-[13px] leading-snug text-faint">{b.mark === 2 && !auto ? 'Block only matters while automatic supports are on.' : 'Paint undersides. Green gets support, red stays free of it. Yellow surfaces lean far enough to need some. Slice to see the result.'}</p> : seam ? <p className="text-[13px] leading-snug text-faint">Every layer starts somewhere and leaves a small mark. Draw a line up the wall where nobody looks, and the marks go there. Orange keeps them away.</p> : <p className="text-[13px] leading-snug text-faint">{b.kind === 'fill' ? 'Colors the surface up to the next edge or painted border.' : matchMedia('(pointer: coarse)').matches ? 'Drag over the part to paint.' : 'Drag over the part. The [ and ] keys resize the brush.'} Color goes as deep as the walls.</p>}
+      <Button className="w-full" onClick={() => (sup ? clearMarks() : seam ? clearMarks('seam') : clearPaint())}>{sup ? 'Clear support paint' : seam ? 'Clear seam paint' : 'Clear paint'}</Button>
     </div>
   );
 }
@@ -403,6 +404,7 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
       )}
       {!piece && <p className="mb-2 text-[13px] leading-snug text-faint">{o.parts.length} pieces, selected together. Click one to edit only that piece.</p>}
       {!piece && <Line label="Print all in" id="allslot"><Select id="allslot" className="w-[118px]" value={o.parts.every((q) => q.slot === o.parts[0].slot) ? String(o.parts[0].slot) : ''} options={[...(o.parts.every((q) => q.slot === o.parts[0].slot) ? [] : [['', 'Own filaments'] as const]), ...fil.map((f, i) => [String(i), `T${i} ${f.material}`] as const)]} onChange={(v) => { if (v) setPartSlot(o.id, null, Number(v)); }} /></Line>}
+      {o.test && <BestStep o={o} />}
       <HollowEntry o={o} p={p} />
       <OwnSettings key={`own ${(p ?? o).id}`} o={o} p={p} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[13px]">
@@ -410,6 +412,18 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
         <dt className="text-faint">Volume</dt><dd className="text-right">{(vol / 1000).toFixed(2)} cm³</dd>
         <dt className="text-faint">Triangles</dt><dd className="text-right">{trisOf(all).toLocaleString()}</dd>
       </dl>
+    </div>
+  );
+}
+const ASK = { temp: ['Cleanest step, °C', 'Look for sharp digits, a flat bridge and no strings.'], flow: ['Best tile, %', 'The best tile has a closed top without gaps, ridges or rough edges.'], retract: ['Lowest step without strings, mm', 'More than needed only wears the filament.'] } as const;
+/** After a calibration print: turn the best step into a setting. */
+function BestStep({ o }: { o: SceneObject }) {
+  const t = o.test!, [label, hint] = ASK[t.kind];
+  return (
+    <div className="mb-2.5 rounded-md border border-cyan/40 p-2">
+      <p className="mb-1.5">{label}</p>
+      <div className="grid grid-cols-4 gap-1">{t.steps.map(({ v }) => <Button key={v} className="!px-0 text-[13px]" onClick={() => applyTest(o, v)}>{v}</Button>)}</div>
+      <p className="mt-1.5 text-[13px] leading-snug text-faint">{hint} Print it, then tap the winner to save it.</p>
     </div>
   );
 }
