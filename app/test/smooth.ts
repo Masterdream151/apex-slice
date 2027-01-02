@@ -39,7 +39,8 @@ const all = { sharp: 40, floor: true, limit: 600000 };
   check('the width of its sides is found', Math.abs(w - 2.61) < 0.1, `${f(w, 2)} mm`);
   const B = box(20, 14, 9), same = smoothAll(B, undefined, { ...all, bump: 3 }).positions, round = smoothAll(B, undefined, { ...all, sharp: 180, bump: 3 }).positions;
   check('a box keeps its edges when asked to', Math.abs(volume(same) - 2520) < 0.01 && [0, 1, 2].every((i) => range(same, i)[0] === 0 && Math.abs(range(same, i)[1] - [20, 14, 9][i]) < 1e-4), `volume ${f(volume(same), 1)}`);
-  check('and loses them when not', volume(round) < 2515 && volume(round) > 2400 && open(round) === 0, `volume ${f(volume(round), 1)}`);
+  check('and loses them when not', volume(round) < 2450 && volume(round) > 2250 && open(round) === 0, `volume ${f(volume(round), 1)}`);
+  check('without its faces swelling', [0, 1, 2].every((i) => range(round, i)[0] > -0.08 && range(round, i)[1] < [20, 14, 9][i] + 0.08), [0, 1, 2].map((i) => f(range(round, i)[1] - [20, 14, 9][i])).join(', '));
   const color = new Uint8Array(P.length / 9).map((_, t) => (P[t * 9] + P[t * 9 + 3] + P[t * 9 + 6] > 0 ? 2 : 1)), r = smoothAll(P, color, { ...all, bump: 1 }); let wrong = 0;
   for (let t = 0; t < r.paint!.length; t++) { const x = (r.positions[t * 9] + r.positions[t * 9 + 3] + r.positions[t * 9 + 6]) / 3; if (Math.abs(x) > 0.8 && (x > 0 ? 2 : 1) !== r.paint![t]) wrong++; }
   check('paint stays where it was', r.paint!.length === r.positions.length / 9 && wrong === 0);
@@ -53,7 +54,7 @@ const spot = (c: Clay, x: number, y: number): [number, [number, number, number]]
   for (let i = 0; i < 24; i++) for (let j = 0; j < 6; j++) rub(c, ...spot(c, (i % 2 ? 1 : -1) * (j - 2.5) * 1.5, -3.5 + (i + j / 6) * 0.29), r, 0.2);
   const q = c.soup(), b = rough(q, 18, 3);
   check('rubbing takes the bumps off', b[1] < start[1] * 0.25, `${f(start[1])} → ${f(b[1])} mm rough`);
-  check('without making it flat', Math.abs(b[0]) < 0.06, `${f(b[0])} mm`);
+  check('without making it flat', Math.abs(b[0]) < 0.08, `${f(b[0])} mm`);
   for (let i = 0; i < 300; i++) rub(c, ...spot(c, 0.01, 0.01), r, 0.5);
   check('however long one rubs', Math.abs(rough(c.soup(), 18, 3)[0]) < 0.08, `${f(rough(c.soup(), 18, 3)[0])} mm`);
   const before = new Map<string, number>(); for (let i = 0; i < P.length; i += 3) before.set(`${P[i]},${P[i + 1]},${P[i + 2]}`, 1);

@@ -264,17 +264,21 @@ function shift(g: Pulls, T: Int32Array, X: Float64Array, free: Uint8Array, s: nu
   let from = 0, M1: Float64Array = mass;
   for (let k = 0; k + 1 < alone.length; k++) { const m = sum(M1, k); let a = 0, b = 0; for (const v of m) { a += v; b += v * v; } if (Math.sqrt(b / a) * 3 > s) break; M1 = m; from = k + 1; }
   const nets = alone.slice(from), group = (v: Float64Array): Float64Array => { for (let k = 0; k < from; k++) v = sum(v, k); return v; };
-  const rounds = Math.max(4, o.most), N1 = nets[0].n, b = group(bend.map((v, i) => v * mass[i])), near = new Float64Array(N1), W = new Float64Array(N1);
-  new Ladder(nets, M1, s2, 1).solve(b, near, o.tol, rounds);
-  const mean = near.slice(), odd = (usual: Float64Array | null): void => { for (let i = 0; i < N1; i++) { W[i] = M1[i] / (1 + (((near[i] - (usual ? usual[i] : 0)) * s) / 0.4) ** 4); b[i] = W[i] * near[i]; } };
-  odd(null);
+  const rounds = Math.max(4, o.most), N1 = nets[0].n, all = group(bend.map((v, i) => v * mass[i])), b = new Float64Array(N1), near = new Float64Array(N1), W = new Float64Array(N1);
+  new Ladder(nets, M1, s2, 1).solve(all, near, o.tol, rounds);
+  const mean = near.slice(), weigh = (usual: Float64Array | null): void => { for (let i = 0; i < N1; i++) W[i] = M1[i] / (1 + (((near[i] - (usual ? usual[i] : 0)) * s) / 0.4) ** 4); };
+  weigh(null); for (let i = 0; i < N1; i++) b[i] = W[i] * near[i];
   if (nets[0].up) { // roughly will do for a start
     const up = nets[0].up, l = nets[1].n, W1 = new Float64Array(l), b1 = new Float64Array(l), c1 = new Float64Array(l);
     for (let i = 0; i < N1; i++) { W1[up[i]] += W[i]; b1[up[i]] += b[i]; }
     new Ladder(nets.slice(1), W1, 3 * s2, 1).solve(b1, c1, 1e-3, 20);
     for (let i = 0; i < N1; i++) mean[i] = c1[up[i]];
   } else new Ladder(nets, W, 3 * s2, 1).solve(b, mean, o.tol, rounds);
-  odd(mean); // now by how far it is from usual, or dents would count for more than bumps and round shapes sink a little
+  // Now by how far it is from usual, or dents would count for more than bumps and round shapes sink a little. What an edge
+  // bends had spread to the level faces beside it, which would make those swell; so average once more without the edges.
+  weigh(mean); for (let i = 0; i < N1; i++) b[i] = (W[i] / M1[i]) * all[i];
+  new Ladder(nets, W, s2, 1).solve(b, near, o.tol, rounds);
+  for (let i = 0; i < N1; i++) b[i] = W[i] * near[i];
   new Ladder(nets, W, 3 * s2, 1).solve(b, mean, o.tol, rounds);
   let c = mean; for (let k = from - 1; k >= 0; k--) { const up = alone[k].up!, t = new Float64Array(up.length); for (let i = 0; i < up.length; i++) t[i] = c[up[i]]; c = t; }
   o.step?.(0.4);
