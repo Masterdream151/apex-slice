@@ -29,6 +29,9 @@ export interface WallParams {
   minGap: number;
 }
 
+/** Narrowest gap worth closing by making the walls beside it a little wider. */
+const HAIR = 0.035 * SCALE;
+
 export function buildWalls(island: ExPoly, p: WallParams): WallSet {
   const P = flat(island);
   const loops: WallLoop[] = [], beads: WallBead[] = [];
@@ -40,19 +43,22 @@ export function buildWalls(island: ExPoly, p: WallParams): WallSet {
   /** `touching` = index of the first loop that borders the gap being filled. */
   const fillThin = (area: Paths, w: number, outer: boolean, touching = 0): void => {
     if (!area.length) return;
-    const min = outer ? p.minFeature : p.minGap;
+    const share = p.arachne && !outer, min = outer ? p.minFeature : share ? HAIR : p.minGap;
     const clean = offset2(area, -min / 2, min / 2);
     if (!clean.length) return;
     solid ??= new EdgeIndex(P);
-    const absorb: AxisNode[] = [];
+    const absorb: AxisNode[] = [], shut: Paths = [];
     for (const ex of toExPolys(clean)) {
       if (areaOf(flat(ex)) < min * w * 1.2) continue;
+      // Between the two sides of an outer wall, out of sight: a gap like any other.
+      if (outer && loops.length && !ex.outer.some((q) => solid!.nearest(q.x, q.y, w * 0.25))) { shut.push(...flat(ex)); continue; }
       for (const b of thinBeads(ex, {
         width: w, minThickness: min * 0.9, minBead: outer ? p.minBead : min * 0.9,
-        split: p.arachne ? 1.55 * w : 2.05 * w, minLength: outer ? 0.6 * w : 1.2 * w, solid,
-        absorbBelow: p.arachne && !outer ? p.minBead : 0, absorb,
+        split: p.arachne ? 1.55 * w : 2.05 * w, minLength: outer ? 0.6 * w : 1.2 * w, dot: 0.4 * w, solid,
+        absorbBelow: share ? p.minBead : 0, absorb,
       })) beads.push({ ...b, outer });
     }
+    if (shut.length) fillThin(shut, w, false, touching);
     if (absorb.length) for (let i = touching; i < loops.length; i++) loops[i] = widen(loops[i], absorb);
   };
 

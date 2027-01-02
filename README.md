@@ -46,6 +46,8 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 
 ### Printers and tuning
 
+**Size and speed of walls.** A printed line has round sides. Walls are laid in by that much, so a 20 mm cube is 20 mm wide and holes are as wide as drawn. Walls that lean out slow down in steps, down to **Overhangs** at half a line width. The first solid layer above sparse infill has its own speed, **Solid over infill**.
+
 **Printers.** The list on the **Printer** tab has common machines from Creality, Bambu Lab, Prusa, Elegoo and Anycubic. Sizes, speed limits and retraction are the makers' figures; the start and end commands are short ones written for this program and have not been tried on every machine, so stay close for the first print. Bambu Lab printers and Prusa's newer ones need start commands only their own program knows: prepare and preview here, then save the project for Bambu Studio or PrusaSlicer.
 
 **Tune your printer.** Under **Shapes**: a temperature tower (5 °C cooler every 10 mm), flow tiles (94 to 106 %) and a retraction test (more with every step). Print one, click it on the plate and tap the best number; it becomes the setting.

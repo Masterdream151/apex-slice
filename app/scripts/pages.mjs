@@ -105,6 +105,7 @@ const HOW = [
 
 /** Newest first: version, day, headline, points. Add one for every version that people would notice. */
 const NEWS = [
+  ['1.15', '2027-01-02', 'More exact prints', ['Parts come out the size you drew them. Walls used to sit 0.02 mm too far out.', 'Solid layers close up better around round holes and curved walls, and narrow gaps are shared evenly by the lines beside them.', 'The first solid layer on top of infill prints slower, so tops come out smoother.', 'Walls slow down step by step the further they lean out, not all at once.']],
   ['1.14', '2027-01-02', 'Search, and text you turn with a finger', ['A magnifying glass at the top finds every tool, setting, printer, filament and how-to. On a keyboard, press <b>/</b>.', 'An open text has a round handle. Drag it to turn the text to any angle.', 'New <b>Flip</b> and <b>Reverse</b> buttons for text, next to the 90° buttons. Reversed text is right for stamps and molds.', 'This page.']],
   ['1.13', '2027-01-02', 'Help and problem reports', ['A <a href="/help/">help page</a> with short how-tos.', '<b>Report a problem</b> fills in an email with the details that help to find the cause.']],
   ['1.12', '2027-01-02', 'Faster', ['The page starts after about a tenth of the download it needed before.', 'Slicing uses several processor cores.']],

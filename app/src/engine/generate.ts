@@ -11,10 +11,10 @@ import { fillOptions } from './regions';
 import { VERSION } from './version';
 import { brimLoops, convexHull, earLoops, planTower, purgeRows, rectPath, skirtLoops, Tower } from './adhesion';
 import { Feat, FEATURES } from './features';
-import { boxOf, diff, EdgeIndex, ExPoly, flat, inter, Nearest, offset, Path, Paths, Pt, SCALE, simplifyClosed, toExPolys, U, union } from './geom';
+import { areaOf, boxOf, diff, EdgeIndex, ExPoly, flat, inter, Nearest, offset, opening, Path, Paths, Pt, SCALE, simplifyClosed, toExPolys, U, union } from './geom';
 import { orderPaths, solidFill, sparseFill } from './infill';
 import { MotionModel } from './motion';
-import { gapLayers, Island, LayerGrid, SlicedObject } from './regions';
+import { bulge, gapLayers, Island, LayerGrid, SlicedObject } from './regions';
 import { closest, rotateTo, SeamTracker, turn } from './seam';
 import { Filament, Printer, Process } from './settings';
 import { bridgeAngle, SupportLayer } from './supports';
@@ -352,7 +352,7 @@ class GcodeWriter {
     return Array.from({ length: n }, (_, i) => {
       if (i < from) return null;
       const all = inp.objects.map((o) => o.layers[i].outline).filter((l) => l.length);
-      const ring = all.length === 1 ? offset(all[0], -w / 2) : [];
+      const ring = all.length === 1 ? offset(all[0], -w / 2 - U(bulge(inp.grid.height[i]))) : [];
       if (all.length > 1 || ring.length > 1) this.broken++;
       return ring.length === 1 && ring[0].length > 2 ? ring[0] : null;
     });
@@ -509,11 +509,23 @@ class GcodeWriter {
     const turnA = rad(P.infillAngle) + (i & 1 ? Math.PI / 2 : 0);
     const solid = (area: Paths, st: Style, angle: number, mono: boolean): void => {
       for (const ex of toExPolys(area)) {
-        const f = solidFill(offset(flat(ex), inset), { angle, width: w, monotonic: mono, from: this.pos });
+        const f = solidFill(offset(flat(ex), inset), { angle, width: w, monotonic: mono, from: this.pos, reach: st.feat === Feat.Bridge ? undefined : -inset });
         this.paths(f.paths, f.width, st, comb);
+        if (f.slivers.length) beads(f.slivers, { ...st, speed: Math.min(st.speed, first ? P.speedFirst : P.speedGap) });
       }
     };
-    if (s.solid.length) solid(s.solid, { feat: Feat.Solid, speed: fast || P.speedSolid, accel: fillAccel, flow: 1, slow: true }, turnA, false);
+    if (s.solid.length) {
+      const st: Style = { feat: Feat.Solid, speed: fast || P.speedSolid, accel: fillAccel, flow: 1, slow: true }, hollow = first ? [] : this.hollow(k, i);
+      const span: Style = { ...st, feat: Feat.Over, speed: Math.min(st.speed, P.speedOver), accel: P.accelOuter };
+      for (const ex of toExPolys(s.solid)) {
+        const all = flat(ex), over = hollow.length ? opening(inter(all, hollow), U(1)) : [], share = over.length ? areaOf(over) / areaOf(all) : 0;
+        if (share > 0.35) { solid(all, span, turnA, false); continue; }
+        // Only part of it lies over the filling: print that much slowly, resting on solid ground all around.
+        const part = share && areaOf(over) > 25 * SCALE * SCALE ? inter(offset(over, U(1.2)), all) : [];
+        if (!part.length) { solid(all, st, turnA, false); continue; }
+        solid(diff(all, part), st, turnA, false); solid(part, span, turnA, false);
+      }
+    }
     if (s.bottom.length) solid(s.bottom, { feat: Feat.Bottom, speed: fast || P.speedSolid, accel: fillAccel, flow: 1, slow: true }, turnA, P.topPattern === 'monotonic');
     if (s.bridge.length) {
       // Spans that rest on support are ordinary bottom skin; only the rest is a true bridge.
@@ -560,12 +572,23 @@ class GcodeWriter {
 
   private belowCache = new Map<number, { i: number; idx: EdgeIndex }>();
   /** Outline of the previous layer; a wall whose centre-line leaves it hangs over by more than half its width. */
-  private below(k: number, i: number): EdgeIndex {
+  private below(k: number, i: number): EdgeIndex | null {
+    const L = this.inp.objects[k].layers;
+    if (L[i].hash === L[i - 1].hash) return null; // straight up: nothing hangs over
     const c = this.belowCache.get(k);
     if (c && c.i === i) return c.idx;
     const idx = new EdgeIndex(offset(this.inp.objects[k].layers[i - 1].outline, U(0.03)));
     this.belowCache.set(k, { i, idx });
     return idx;
+  }
+  private hollowCache = new Map<number, { i: number; area: Paths }>();
+  /** Where the previous layer only has sparse filling, so that lines on top of it have gaps to span. */
+  private hollow(k: number, i: number): Paths {
+    const c = this.hollowCache.get(k);
+    if (c && c.i === i) return c.area;
+    const o = this.inp.objects[k], area = o.layers[i - 1].regions.flatMap((r) => ((o.sets[r.set] ?? this.P).infillDensity < 60 ? r.islands.flatMap((s) => s.sparse) : []));
+    this.hollowCache.set(k, { i, area });
+    return area;
   }
   private supportBelow(k: number, i: number): Paths {
     const s = this.inp.supports[k][i - 1 - gapLayers(this.inp.grid, i, this.P.supportZGap)];
@@ -678,11 +701,10 @@ class GcodeWriter {
     this.goTo(pts[0], comb);
     if (seam) this.text(`;SEAM`);
     this.begin(st.feat, typeof w === 'number' ? w : w[0]);
-    const n = pts.length, P = this.P;
+    const n = pts.length;
     const W = (i: number): number => (typeof w === 'number' ? w : (w[i] + w[(i + 1) % n]) / 2);
     // Stop a touch early: the bead's own width closes the gap without leaving a blob.
     const gap = (typeof w === 'number' ? w : w[0]) * 0.1;
-    const over: Style = { ...st, feat: Feat.Overhang, speed: Math.min(st.speed, P.speedOverhang), slow: false };
     for (let i = 0; i < n; i++) {
       const a = pts[i];
       let b = pts[(i + 1) % n];
@@ -691,22 +713,43 @@ class GcodeWriter {
         if (l > gap * 2) b = { x: Math.round(b.x - ((b.x - a.x) / l) * gap), y: Math.round(b.y - ((b.y - a.y) / l) * gap) };
       }
       if (!below) { this.bead(b, W(i), st, 0); continue; }
-      const cuts = below.crossings(a.x, a.y, b.x, b.y).map((h) => h.t);
-      cuts.push(1);
-      let t0 = 0;
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      for (const t1 of cuts) {
-        if ((t1 - t0) * len < U(0.05) && t1 < 1) continue;
-        const m = (t0 + t1) / 2, hang = !below.contains(a.x + (b.x - a.x) * m, a.y + (b.y - a.y) * m);
-        const q = t1 === 1 ? b : { x: Math.round(a.x + (b.x - a.x) * t1), y: Math.round(a.y + (b.y - a.y) * t1) };
-        const s = hang ? over : st;
-        this.begin(s.feat, W(i));
-        this.bead(q, W(i), s, 0);
-        t0 = t1;
-      }
+      this.along(a, b, W(i), st, below);
     }
     // Wipe forward over the loop's own beginning.
     this.trail = [this.pos, ...pts.slice(1), pts[0]];
+  }
+
+  /**
+   * One straight stretch of wall, cut where the layer below ends under it. A bead that hangs over
+   * by up to a quarter of its width holds as well as any other. Beyond that it is slowed down step
+   * by step, to the overhang speed at half its width and less where nothing is below at all.
+   */
+  private along(a: Pt, b: Pt, w: number, st: Style, below: EdgeIndex): void {
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), reach = w * 0.25;
+    /** 0: at most a quarter hangs over … 4: nothing below */
+    const level = (t: number): number => {
+      const x = a.x + dx * t, y = a.y + dy * t, far = below.nearest(x, y, w * 0.5), out = !below.contains(x, y);
+      if (!far) return out ? 4 : 0;
+      const hang = 0.5 + (out ? far.d : -far.d) / w;
+      return hang <= 0.25 ? 0 : hang <= 0.37 ? 1 : hang <= 0.5 ? 2 : hang <= 0.85 ? 3 : 4;
+    };
+    const step = (t: number, l: number): void => {
+      const o = Math.min(st.speed, this.P.speedOverhang), s: Style = !l ? st : l < 3 ? { ...st, speed: st.speed * (o / st.speed) ** (l === 1 ? 0.35 : 0.75) } : { ...st, feat: Feat.Overhang, speed: l === 3 ? o : o * 0.7, slow: false };
+      this.begin(s.feat, w);
+      this.bead(t === 1 ? b : { x: Math.round(a.x + dx * t), y: Math.round(a.y + dy * t) }, w, s, 0);
+    };
+    if (len < U(1)) { step(1, level(0.5)); return; }
+    const mid = below.nearest(a.x + dx / 2, a.y + dy / 2, len / 2 + reach);
+    if (!mid) { step(1, below.contains(a.x + dx / 2, a.y + dy / 2) ? 0 : 4); return; }
+    const n = Math.ceil(len / U(1)), cuts = [...below.crossings(a.x, a.y, b.x, b.y).map((h) => h.t), ...Array.from({ length: n }, (_, k) => (k + 1) / n)].sort((p, q) => p - q);
+    let t0 = 0, done = 0, was = -1;
+    for (const t1 of cuts) {
+      if ((t1 - t0) * len < U(0.05) && t1 < 1) continue;
+      const l = level((t0 + t1) / 2);
+      if (was >= 0 && l !== was) { step(t0, was); done = t0; }
+      was = l; t0 = t1;
+    }
+    if (done < 1) step(1, Math.max(0, was));
   }
 
   /** How long the ramps of a scarf seam may be on this loop; 0 = a plain seam. */
@@ -743,15 +786,8 @@ class GcodeWriter {
     this.z = z1;
     let prev = ramp[ramp.length - 1].w;
     for (const r of rest) {
-      const a = this.pos, over: Style = { ...st, feat: Feat.Overhang, speed: Math.min(st.speed, this.P.speedOverhang), slow: false }, l = Math.hypot(r.p.x - a.x, r.p.y - a.y), W = (prev + r.w) / 2;
-      let t0 = 0;
-      for (const t1 of below ? [...below.crossings(a.x, a.y, r.p.x, r.p.y).map((h) => h.t), 1] : [1]) {
-        if ((t1 - t0) * l < U(0.05) && t1 < 1) continue;
-        const m = (t0 + t1) / 2, hang = !!below && !below.contains(a.x + (r.p.x - a.x) * m, a.y + (r.p.y - a.y) * m), q = hang ? over : st;
-        this.begin(q.feat, W);
-        this.bead(t1 === 1 ? r.p : { x: Math.round(a.x + (r.p.x - a.x) * t1), y: Math.round(a.y + (r.p.y - a.y) * t1) }, W, q, 0);
-        t0 = t1;
-      }
+      const W = (prev + r.w) / 2;
+      if (below) this.along(this.pos, r.p, W, st, below); else { this.begin(st.feat, W); this.bead(r.p, W, st, 0); }
       prev = r.w;
     }
     this.begin(st.feat, ws(0));
@@ -774,7 +810,7 @@ class GcodeWriter {
   /** Extrude a straight bead from the current position to p. */
   private bead(p: Pt, w: number, st: Style, _: number): void {
     const len = Math.hypot(p.x - this.pos.x, p.y - this.pos.y) / SCALE;
-    if (len < 0.0008) return;
+    if (len < 0.012) return; // finer than the outline itself: part of the next move
     const f = this.F[this.tool], wmm = w / SCALE;
     const flow = (st.flow * f.flow * this.P.flowRatio) / 100;
     const e = extrusionLength(len, wmm, this.h, f.diameter) * flow;

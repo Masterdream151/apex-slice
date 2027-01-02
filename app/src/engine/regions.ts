@@ -346,35 +346,46 @@ function paintedCaps(mesh: IndexedMesh, grid: LayerGrid, p: Process): Map<number
 /* ------------------------------------------------------------------ */
 
 /** Every outline that needs walls of its own, in the order computeWalls() comes to them. */
-export function wallJobs(o: SlicedObject, p: Process, nozzle: number): WallJob[] {
+export function wallJobs(o: SlicedObject, p: Process, nozzle: number, grid: LayerGrid): WallJob[] {
   const jobs: WallJob[] = [];
-  computeWalls(o, p, nozzle, () => undefined, (poly, params) => { jobs.push({ poly, params }); return { loops: [], beads: [], inner: [] }; });
+  computeWalls(o, p, nozzle, grid, () => undefined, (poly, params) => { jobs.push({ poly, params }); return { loops: [], beads: [], inner: [] }; });
   for (const L of o.layers) for (const r of L.regions) r.islands = [];
   return jobs;
 }
-export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProgress: (f: number) => void, build: (poly: ExPoly, w: WallParams) => WallSet = buildWalls): void {
+/**
+ * How much further a bead reaches out than the box that holds the same plastic, mm.
+ *
+ * Squeezed between two others a bead fills its box, but on a free side it stays round: h high and
+ * bulging out by h·(1 − π/4)/2. Walls are laid that much further in, so that a part comes out the
+ * size it was drawn: 20.00 mm and not 20.04, and holes are as wide as they should be.
+ */
+export const bulge = (h: number): number => (h * (1 - Math.PI / 4)) / 2;
+export function computeWalls(o: SlicedObject, p: Process, nozzle: number, grid: LayerGrid, onProgress: (f: number) => void, build: (poly: ExPoly, w: WallParams) => WallSet = buildWalls): void {
   const plate = p;
-  let last: { hash: number; set: number; first: boolean; islands: Island[] }[] = [];
+  let last: { hash: number; set: number; first: boolean; h: number; islands: Island[] }[] = [];
   o.layers.forEach((L, i) => {
-    const cur: typeof last = [];
+    const cur: typeof last = [], round = U(bulge(grid.height[i]));
+    // Where two filaments meet inside a part nothing bulges, so only the outside moves in.
+    let body: Paths | null = null;
     for (const r of L.regions) {
       const h = hashPaths(r.area), first = i === 0, p = o.sets[r.set] ?? plate;
-      const hit = last.find((q) => q.hash === h && q.set === r.set && q.first === first);
+      const hit = last.find((q) => q.hash === h && q.set === r.set && q.first === first && q.h === round);
       if (hit) {
         // Prismatic stretch: same outline as the layer below, reuse its walls verbatim.
         r.islands = hit.islands.map((s) => ({ ...s, top: [], bottom: [], bridge: [], solid: [], sparse: [], narrow: [] }));
       } else {
         const w0 = first ? p.firstLayerWidth : p.outerWidth, w1 = first ? p.firstLayerWidth : p.lineWidth;
-        for (const poly of toExPolys(r.area)) {
+        const area = L.regions.length === 1 ? offset(r.area, -round) : inter(r.area, (body ??= offset(L.outline, -round)));
+        for (const poly of toExPolys(area)) {
           if (areaOf(flat(poly)) < 0.03 * SCALE * SCALE) continue;
           const walls = build(poly, {
             count: p.wallCount, wOuter: U(w0), wInner: U(w1), arachne: p.arachne,
-            minFeature: U((p.minFeature / 100) * nozzle), minBead: U((p.minBead / 100) * nozzle), minGap: U(0.25 * nozzle),
+            minFeature: Math.max(U(0.03), U((p.minFeature / 100) * nozzle) - 2 * round), minBead: U((p.minBead / 100) * nozzle) - 2 * round, minGap: U(0.25 * nozzle),
           });
           r.islands.push({ poly, walls, inner: walls.inner, top: [], bottom: [], bridge: [], solid: [], sparse: [], narrow: [] });
         }
       }
-      cur.push({ hash: h, set: r.set, first, islands: r.islands });
+      cur.push({ hash: h, set: r.set, first, h: round, islands: r.islands });
     }
     last = cur;
     if ((i & 7) === 0) onProgress(i / o.layers.length);
@@ -488,7 +499,7 @@ export function skinOfIsland({ i, z, inner: I, around: c }: SkinInput, p: Proces
   // Anything not buried under `topLayers` layers (or above `bottomLayers`) is skin.
   const upSkin = c.above ? diff(I, c.above) : none;
   const dnSkin = c.below ? diff(I, c.below) : none;
-  let solid = upSkin.length || dnSkin.length ? opening(union(upSkin, dnSkin), w * 0.35) : none;
+  let solid = upSkin.length || dnSkin.length ? opening(union(upSkin, dnSkin), w * 0.12) : none;
   let sparse: Paths;
   if (p.infillDensity >= 99.5) { solid = I; sparse = none; }
   else {

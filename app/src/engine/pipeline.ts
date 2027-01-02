@@ -78,10 +78,10 @@ function* slicing(job: SliceJob, progress: Progress, shared: boolean): Generator
 
   const s3 = stage('Laying walls', 'walls');
   if (shared) {
-    const jobs = first.map((o) => wallJobs(o, P, M.nozzle)), made = (yield { round: wallRound(jobs.flat()) as AnyRound, at: s3.at }) as WallSet[];
+    const jobs = first.map((o) => wallJobs(o, P, M.nozzle, grid)), made = (yield { round: wallRound(jobs.flat()) as AnyRound, at: s3.at }) as WallSet[];
     let k = 0;
-    first.forEach((o) => computeWalls(o, P, M.nozzle, () => undefined, () => made[k++]));
-  } else first.forEach((o, i) => computeWalls(o, P, M.nozzle, (f) => s3.at((i + f) / first.length)));
+    first.forEach((o) => computeWalls(o, P, M.nozzle, grid, () => undefined, () => made[k++]));
+  } else first.forEach((o, i) => computeWalls(o, P, M.nozzle, grid, (f) => s3.at((i + f) / first.length)));
   s3.end();
 
   const s4 = stage('Finding top and bottom skins', 'skins');

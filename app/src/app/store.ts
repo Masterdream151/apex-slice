@@ -1,7 +1,7 @@
 /** Application state (zustand). Holds plain data only; meshes and G-code bytes are referenced, never cloned. */
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { FEATURES } from '../engine/features';
+import { Feat, FEATURES } from '../engine/features';
 import type { LayerEvent } from '../engine/generate';
 import type { Preview } from '../engine/parse';
 import type { SliceReport } from '../engine/pipeline';
@@ -196,7 +196,7 @@ export interface State {
   /** the Report window is open; text = the message it is about */
   reporting: string | null;
 }
-export const HIDE_DEFAULT = (1 << 15) | (1 << 16); // travel and wipe
+export const HIDE_DEFAULT = (1 << Feat.Travel) | (1 << Feat.Wipe);
 
 /** Null where storage is missing or blocked; in a sandboxed frame even reading the name throws. */
 const store = (() => { try { localStorage.getItem('x'); return localStorage; } catch { return null; } })();

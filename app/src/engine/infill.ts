@@ -11,6 +11,7 @@
  *   solves that for its own cell size, so 15 % means 15 % for every pattern.
  */
 import { clipLine, EdgeIndex, Nearest, Path, Paths, Pt, SCALE, simplifyOpen } from './geom';
+import { Bead, pushBead } from './medial';
 
 export type Pattern = 'gyroid' | 'grid' | 'honeycomb' | 'cubic' | 'rectilinear';
 
@@ -108,6 +109,8 @@ export interface SolidOptions {
   /** current nozzle position, to start nearby */
   from?: Pt;
   minLength?: number;
+  /** how far the wall is away from the region's border. Given, slivers left beside round walls are reported as beads. */
+  reach?: number;
 }
 
 /**
@@ -118,10 +121,10 @@ export interface SolidOptions {
  * cell may only start once every cell below it is finished, so each bead is always laid
  * against the same side of its neighbour.
  */
-export function solidFill(region: Paths, o: SolidOptions): { paths: Path[]; width: number } {
-  if (!region.length) return { paths: [], width: o.width };
+export function solidFill(region: Paths, o: SolidOptions): { paths: Path[]; width: number; slivers: Bead[] } {
+  if (!region.length) return { paths: [], width: o.width, slivers: [] };
   const sc = scan(region, o.angle, o.width, 0, true);
-  if (!sc) return { paths: [], width: o.width };
+  if (!sc) return { paths: [], width: o.width, slivers: [] };
   const { rows, y, back, edges } = sc;
   const minL = o.minLength ?? o.width * 0.3;
   const cellOf: Int32Array[] = rows.map((r) => new Int32Array(r.length).fill(-1));
@@ -145,7 +148,7 @@ export function solidFill(region: Paths, o: SolidOptions): { paths: Path[]; widt
     }
     prevRow = row;
   }
-  const out: Path[] = [];
+  const out: Path[] = [], joined = new Set<number>(); // row and edge where a turn starts that is printed along the border
   let pos = o.from ?? { x: 0, y: 0 };
   const total = cells.length;
   const ready = new Set<number>();
@@ -176,13 +179,62 @@ export function solidFill(region: Paths, o: SolidOptions): { paths: Path[]; widt
       if (q + 1 < n) {
         const t = c.segs[rev ? r - 1 : r + 1];
         const link = outlineLink(edges, right ? s.e1 : s.e0, right ? t.e1 : t.e0, right !== rev);
-        if (link === null) { flush(cur, out); cur = []; } else for (const v of link) cur.push(back(edges.vx[v], edges.vy[v]));
+        if (link === null) { flush(cur, out); cur = []; } else { joined.add(Math.min(c.r0 + r, c.r0 + (rev ? r - 1 : r + 1)) * 2 ** 26 + (rev ? (right ? t.e1 : t.e0) : right ? s.e1 : s.e0)); for (const v of link) cur.push(back(edges.vx[v], edges.vy[v])); }
       }
     }
     flush(cur, out);
     if (out.length) pos = out[out.length - 1][out[out.length - 1].length - 1];
   }
-  return { paths: out, width: sc.pitch };
+  return { paths: out, width: sc.pitch, slivers: o.reach === undefined ? [] : slivers(sc, o.width, o.reach, joined) };
+}
+/**
+ * Where a round border runs almost along the lines, slivers stay empty: a crescent above the top of
+ * a hole, where the row below was split in two and the next one passes a little too high, and slim
+ * wedges between the ends of two rows. Both are stretches of border between one row crossing and the
+ * next. The gap between the wall there and the line beside it is measured along the way and
+ * filled with a bead of just that width.
+ */
+function slivers({ rows, pitch, y, back, edges: E }: Scan, width: number, reach: number, joined: Set<number>): Bead[] {
+  const n = E.next.length, at: { k: number; x: number }[][] = new Array(n), out: Bead[] = [], seen = new Uint8Array(n), least = width * 0.24;
+  rows.forEach((r, k) => { for (const s of r) { (at[s.e0] ??= []).push({ k, x: s.x0 }); (at[s.e1] ??= []).push({ k, x: s.x1 }); } });
+  for (let e0 = 0; e0 < n; e0++) {
+    if (seen[e0]) continue;
+    const ev: { k: number; x: number; e: number }[] = [];
+    let e = e0;
+    do { seen[e] = 1; const l = at[e]; if (l) { const up = E.vy[E.next[e]] > E.vy[e] ? 1 : -1; l.sort((a, b) => (a.k - b.k) * up); for (const q of l) ev.push({ ...q, e }); } e = E.next[e]; } while (e !== e0);
+    for (let i = 0; i < ev.length && ev.length > 1; i++) {
+      const A = ev[i], B = ev[(i + 1) % ev.length], yk = y(A.k), wedge = Math.abs(A.k - B.k) === 1;
+      if (A.k !== B.k && !wedge) continue;
+      // A wedge only counts when it is long, and when no turn of the lines runs through it already.
+      if (wedge && (Math.abs(B.x - A.x) < width * 2.2 || joined.has(A.k < B.k ? A.k * 2 ** 26 + A.e : B.k * 2 ** 26 + B.e))) continue;
+      const arc: Pt[] = [{ x: A.x, y: yk }];
+      for (let v = A.e, g = 0; v !== B.e && g < n; g++) { v = E.next[v]; arc.push({ x: E.vx[v], y: E.vy[v] }); }
+      arc.push({ x: B.x, y: y(B.k) });
+      const far = arc.reduce((m, p) => (Math.abs(p.y - yk) > Math.abs(m) ? p.y - yk : m), 0);
+      if (!far || Math.abs(B.x - A.x) < width) continue;
+      // The filling lies to the left of the border: seen from there, the line beside it is the row above or the one below.
+      const up = B.x > A.x, row = wedge ? (up ? Math.max(A.k, B.k) : Math.min(A.k, B.k)) : up ? (far > 0 ? A.k + 1 : A.k) : far > 0 ? A.k : A.k - 1, s = up ? 1 : -1;
+      const over = rows[row], line = y(row) - (s * pitch) / 2, cap = !wedge && row === A.k;
+      if (!over?.length || (cap && Math.abs(far) + reach - pitch / 2 < least)) continue;
+      let pts: Pt[] = [], w: number[] = [], len = 0;
+      const end = (): void => { if (len > width * 1.1) pushBead(pts, w, false, out); pts = []; w = []; len = 0; };
+      const lo = Math.min(A.x, B.x) + width * (wedge ? 0.15 : 0.3), hi = Math.max(A.x, B.x) - width * (wedge ? 0.15 : 0.3);
+      for (let v = 1; v < arc.length; v++) {
+        const p = arc[v - 1], q = arc[v], dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy);
+        if (l < 1) continue;
+        const m = Math.max(1, Math.ceil(l / (0.2 * SCALE)));
+        for (let j = v === 1 ? 0 : 1; j <= m; j++) {
+          const x = p.x + (dx * j) / m + (dy / l) * reach, wall = p.y + (dy * j) / m - (dx / l) * reach, gap = s * (line - wall) * (0.5 + Math.abs(dx / l) / 2);
+          if (gap < least || (!cap && (x < lo || x > hi || !over.some((r) => r.x0 <= x && x <= r.x1)))) { end(); continue; }
+          const c = back(x, (wall + line) / 2), b = pts[pts.length - 1];
+          if (b) { const d = Math.hypot(c.x - b.x, c.y - b.y); if (d < 20) continue; len += d; }
+          pts.push(c); w.push(Math.min(gap, width));
+        }
+      }
+      end();
+    }
+  }
+  return out;
 }
 function flush(p: Path, out: Path[]): void {
   const q: Path = [];

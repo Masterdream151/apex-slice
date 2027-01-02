@@ -8,6 +8,8 @@ import { buildMesh } from '../src/engine/mesh';
 import { FILAMENTS, PRINTERS, PROCESSES, Process } from '../src/engine/settings';
 import type { LayerEvent } from '../src/engine/generate';
 import { basic, Basic } from '../src/app/basics';
+import { solidFill } from '../src/engine/infill';
+import { areaOf, diff, offset, thicken, U, union } from '../src/engine/geom';
 
 const filaments = [FILAMENTS[0], FILAMENTS[2], { ...FILAMENTS[0], name: 'PLA 3' }, { ...FILAMENTS[0], name: 'PLA 4' }];
 let failed = 0;
@@ -95,6 +97,56 @@ for (const [id, over, printerId] of sweep) {
   const r = await run(id, over, printerId), b = r.preview.stats.bounds, body = r.text.replace(/;.*$/gm, '');
   const ok = !/NaN|undefined|Infinity|\de-\d/.test(body) && b[0] >= -0.01 && b[1] >= -0.01 && b[3] <= r.printer.bedX && b[4] <= r.printer.bedY && r.preview.stats.time > 60;
   check(`${id} ${JSON.stringify(over)}${printerId ? ' on ' + printerId : ''}`, ok, clock(r.preview.stats.time));
+}
+// Measured against the model itself: parts come out the size they were drawn, and what spans the filling goes slowly.
+{
+  const r = await run('cube', { adhesion: 'none' }), lines = r.text.split('\n');
+  let type = '', z = 0, x = 0, y = 0, x0 = 1e9, x1 = -1e9, f = 0, width = 0, fastest = 0, spans = 0;
+  for (const l of lines) {
+    if (l.startsWith(';TYPE:')) type = l.slice(6); else if (l.startsWith(';LINE_WIDTH:')) width = +l.slice(12);
+    if (!/^G[01] /.test(l)) continue;
+    const v = (k: string): number | undefined => { const m = l.match(new RegExp(`${k}(-?[\\d.]+)`)); return m ? +m[1] : undefined; };
+    x = v('X') ?? x; y = v('Y') ?? y; z = v('Z') ?? z; f = v('F') ?? f;
+    if ((v('E') ?? 0) <= 0) continue;
+    if (type === 'Outer wall' && z > 1 && z < 3) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    if (type === 'Internal Bridge') { spans++; fastest = Math.max(fastest, f / 60); }
+  }
+  void y;
+  const size = x1 - x0 + 0.42 + 0.2 * (1 - Math.PI / 4);
+  check('a 20 mm cube is printed 20 mm wide', Math.abs(size - 20) < 0.004, `${size.toFixed(3)} mm, lines ${width} mm`);
+  check('the first solid layer over infill is slow', spans > 10 && fastest <= 80.1, `${spans} moves, at most ${fastest.toFixed(0)} mm/s`);
+}
+{
+  // A round plate with holes: lines and slivers together leave next to nothing empty, and hardly overlap.
+  const ring = (cx: number, cy: number, rad: number, way: 1 | -1): { x: number; y: number }[] => Array.from({ length: 90 }, (_, i) => { const a = (way * i * 2 * Math.PI) / 90; return { x: U(cx + Math.cos(a) * rad), y: U(cy + Math.sin(a) * rad) }; });
+  const plate = [ring(0, 0, 14, 1), ring(5, 2, 3, -1), ring(-5, -3, 4, -1)], w = U(0.45), edge = 0.35 * w, region = offset(plate, -edge);
+  for (const mono of [false, true]) {
+    const fill = solidFill(region, { angle: 0.7, width: w, monotonic: mono, reach: edge }), len = (p: { x: number; y: number }[]): number => p.slice(1).reduce((a, q, i) => a + Math.hypot(q.x - p[i].x, q.y - p[i].y), 0);
+    const lines = fill.paths.flatMap((p) => thicken([p], fill.width / 2, 'round')), beads = fill.slivers.flatMap((b) => b.pts.slice(1).flatMap((q, i) => thicken([[b.pts[i], q]], (b.w[i] + b.w[i + 1]) / 4, 'round')));
+    const all = areaOf(plate), bare = areaOf(diff(plate, union(lines, beads))) / all, before = areaOf(diff(plate, union(lines))) / all, put = (fill.paths.reduce((a, p) => a + len(p) * fill.width, 0) + fill.slivers.reduce((a, b) => a + b.pts.slice(1).reduce((c, q, i) => c + (Math.hypot(q.x - b.pts[i].x, q.y - b.pts[i].y) * (b.w[i] + b.w[i + 1])) / 2, 0), 0)) / all;
+    check(`solid fill around holes, ${mono ? 'one way' : 'zig-zag'}`, bare < 0.006 && bare < before * 0.75 && Math.abs(put - 1) < 0.02, `${(before * 100).toFixed(2)} % empty without slivers, ${(bare * 100).toFixed(2)} % with ${fill.slivers.length} of them, plastic ${(put * 100).toFixed(1)} %`);
+  }
+}
+{
+  // Walls slow down step by step as they lean out further: a wedge at 45 degrees and one at 60.
+  const speeds = async (deg: number): Promise<number> => {
+    const t = Math.tan((deg * Math.PI) / 180), h = 6, d = h * t, P: number[] = [], q = (a: number[], b: number[], c: number[], e: number[]): void => { P.push(...a, ...b, ...c, ...a, ...c, ...e); };
+    const v = [[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0], [0, 0, h], [20 + d, 0, h], [20 + d, 20, h], [0, 20, h]];
+    q(v[3], v[2], v[1], v[0]); q(v[4], v[5], v[6], v[7]); q(v[0], v[1], v[5], v[4]); q(v[1], v[2], v[6], v[5]); q(v[2], v[3], v[7], v[6]); q(v[3], v[0], v[4], v[7]);
+    const printer = PRINTERS[0], r = runSlice({ objects: [{ id: 'w', name: 'w', parts: [{ name: 'w', positions: new Float32Array(P), matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 100, 0, 1], slot: 0 }] }], printer, filaments: [{ ...FILAMENTS[0], minLayerTime: 0 }], process: { ...PROCESSES[0], adhesion: 'none' }, stamp: 't' }, () => {});
+    let type = '', x = 0, y = 0, z = 0, f = 0, sum = 0, n = 0;
+    for (const l of new TextDecoder().decode(r.gcode).split('\n')) {
+      if (l.startsWith(';TYPE:')) type = l.slice(6);
+      if (!/^G[01] /.test(l)) continue;
+      const v2 = (k: string): number | undefined => { const m = l.match(new RegExp(`${k}(-?[\\d.]+)`)); return m ? +m[1] : undefined; }, nx = v2('X') ?? x, ny = v2('Y') ?? y; z = v2('Z') ?? z; f = v2('F') ?? f;
+      const len = Math.hypot(nx - x, ny - y);
+      if ((v2('E') ?? 0) > 0 && len > 1 && z > 2 && z < 5 && Math.min(x, nx) > 100 + 20 + (z - 0.1) * t - 0.5 && /wall/i.test(type)) { sum += (f / 60) * len; n += len; }
+      x = nx; y = ny;
+    }
+    return sum / n;
+  };
+  const a = await speeds(20), b = await speeds(45), c = await speeds(62);
+  check('walls slow down the more they lean out', a > 150 && b < a * 0.6 && b > 45 && c <= 40.5, `20°: ${a.toFixed(0)}, 45°: ${b.toFixed(0)}, 62°: ${c.toFixed(0)} mm/s`);
 }
 console.log(failed ? `\n${failed} checks failed` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);

@@ -1,2 +1,2 @@
 /** Written into every G-code file. Keep in step with package.json. */
-export const VERSION = '1.14.0';
+export const VERSION = '1.15.0';

@@ -30,8 +30,10 @@ export interface BeadOptions {
   minBead: number;
   /** split into two beads above this thickness */
   split: number;
-  /** drop beads shorter than this */
+  /** drop beads shorter than this … */
   minLength: number;
+  /** … unless they are at least this long and nearly as wide as a full line */
+  dot?: number;
   /** full part outline; used to let a bead reach the wall it should fuse with */
   solid?: EdgeIndex;
   /** gaps thinner than this are not given a bead of their own; they are reported in `absorb` instead */
@@ -52,11 +54,37 @@ export function thinBeads(region: ExPoly, o: BeadOptions): Bead[] {
   if (even) return even;
   if (o.absorbBelow && o.absorb) axes = splitAbsorbed(axes, o);
   for (const a of axes) layBeads(a, o, beads);
-  return beads.filter((b) => {
+  return sparing(beads, o.width).filter((b) => {
     let l = 0;
     for (let i = 1; i < b.pts.length; i++) l += Math.hypot(b.pts[i].x - b.pts[i - 1].x, b.pts[i].y - b.pts[i - 1].y);
-    return b.pts.length > 1 && l >= o.minLength;
+    return b.pts.length > 1 && (l >= o.minLength || (!!o.dot && l >= o.dot && b.w.reduce((a, q) => a + q, 0) >= 0.7 * o.width * b.w.length));
   });
+}
+
+/** In a pocket with several corners each corner gets a branch. Short ones that mostly lie on a longer neighbour add nothing but a start and a stop. */
+function sparing(beads: Bead[], width: number): Bead[] {
+  if (beads.length < 2 || beads.length > 60) return beads;
+  const long = new Map(beads.map((b) => [b, pathLength(b.pts, b.closed)])), kept: Bead[] = [];
+  for (const b of beads.slice().sort((p, q) => long.get(q)! - long.get(p)!)) {
+    const l = long.get(b)!;
+    if (!b.closed && l < width * 2.5 && kept.length) {
+      let free = 0, n = 0;
+      for (let i = 1; i < b.pts.length; i++) {
+        const p = b.pts[i - 1], q = b.pts[i], m = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / (width * 0.2)));
+        for (let j = 0; j < m; j++) { const t = (j + 0.5) / m, x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t; n++; if (!kept.some((k) => covers(k, x, y))) free += l / m / (b.pts.length - 1); }
+      }
+      if (n && free < width * 0.5) continue;
+    }
+    kept.push(b);
+  }
+  return kept.length === beads.length ? beads : beads.filter((b) => kept.includes(b));
+}
+function covers(b: Bead, x: number, y: number): boolean {
+  for (let i = b.closed ? 0 : 1, n = b.pts.length; i < n; i++) {
+    const p = b.pts[(i + n - 1) % n], q = b.pts[i], dx = q.x - p.x, dy = q.y - p.y, l2 = dx * dx + dy * dy, t = l2 > 0 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / l2)) : 0;
+    if (Math.hypot(x - p.x - t * dx, y - p.y - t * dy) < b.w[i] * 0.45) return true;
+  }
+  return false;
 }
 
 /**

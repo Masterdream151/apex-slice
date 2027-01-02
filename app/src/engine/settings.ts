@@ -200,7 +200,10 @@ export interface Process {
   speedFirst: number; speedFirstInfill: number;
   speedOuter: number; speedInner: number; speedGap: number;
   speedSparse: number; speedSolid: number; speedTop: number;
+  /** walls that hang over by half their width or more; less of it slows them less */
   speedOverhang: number; speedBridge: number;
+  /** first solid layer on top of sparse filling, whose lines span the gaps in it */
+  speedOver: number;
   speedSupport: number; speedInterface: number;
   speedTravel: number; speedTravelZ: number;
   accelPrint: number; accelOuter: number; accelTop: number; accelFirst: number; accelTravel: number;
@@ -385,7 +388,7 @@ const STANDARD: Process = {
   adhesion: 'skirt', skirtLoops: 2, skirtDistance: 4, skirtHeight: 1, brimWidth: 5, brimGap: 0.1, brimSide: 'outer', earSize: 12, earAngle: 125,
   primeTower: true, primeWidth: 35, primeVolume: 45, primeByColor: true, primeX: -1, primeY: -1,
   speedFirst: 60, speedFirstInfill: 100, speedOuter: 200, speedInner: 300, speedGap: 200, speedSparse: 270, speedSolid: 250, speedTop: 180,
-  speedOverhang: 40, speedBridge: 50, speedSupport: 150, speedInterface: 80, speedTravel: 500, speedTravelZ: 15,
+  speedOverhang: 40, speedBridge: 50, speedOver: 80, speedSupport: 150, speedInterface: 80, speedTravel: 500, speedTravelZ: 15,
   accelPrint: 12000, accelOuter: 5000, accelTop: 5000, accelFirst: 2000, accelTravel: 12000, bridgeFlow: 1,
   avoidWalls: true, maxDetour: 40, combNoRetract: 30,
   relativeE: true, objectLabels: true, progress: true, thumbnails: true,
