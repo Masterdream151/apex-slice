@@ -142,7 +142,7 @@ const page = ({ slug, title, about, img, html }) => `<!doctype html>
 <main>
 ${html}
 </main>
-<footer><div><a href="/">ApexSlice</a><a href="/help/">Help</a><a href="/whats-new/">What's new</a><a href="/#report">Report a problem</a><a href="mailto:support@apexslice.com">support@apexslice.com</a></div></footer>
+<footer><div><a href="/">ApexSlice</a><a href="/help/">Help</a><a href="/whats-new/">What's new</a><a href="/#report">Report a problem</a><a href="mailto:support@apexslice.com">support@apexslice.com</a></div><p>© 2026-2027 ApexSlice. Free to use, also for paid work. What you make with it is yours. <a href="/licenses.txt">Parts made by others</a></p></footer>
 </body>
 </html>
 `;

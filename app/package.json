@@ -229,5 +229,6 @@
     "vite": "^8.4.6",
     "vite-plugin-singlefile": "^2.3.4"
   },
-  "description": "Browser-based 3D printing slicer: React, TypeScript, Three.js, slicing in a Web Worker"
+  "description": "Browser-based 3D printing slicer: React, TypeScript, Three.js, slicing in a Web Worker",
+  "license": "SEE LICENSE IN ../LICENSE"
 }

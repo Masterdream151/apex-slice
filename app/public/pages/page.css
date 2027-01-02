@@ -34,7 +34,8 @@ b { font-weight: 600; }
 .more li { padding: 12px 0; border-top: 1px solid var(--line); margin: 0; }
 .more span { display: block; color: var(--dim); font-size: 16px; line-height: 1.4; }
 footer { border-top: 1px solid var(--line); margin-top: 48px; }
-footer div { display: flex; flex-wrap: wrap; gap: 8px 28px; max-width: 1080px; margin: 0 auto; padding: 24px 20px 48px; color: var(--dim); font-size: 16px; }
+footer div { display: flex; flex-wrap: wrap; gap: 8px 28px; max-width: 1080px; margin: 0 auto; padding: 24px 20px 8px; color: var(--dim); font-size: 16px; }
+footer p { max-width: 1080px; margin: 0 auto; padding: 0 20px 40px; color: var(--dim); font-size: 15px; }
 footer a { color: var(--dim); padding: 6px 0; }
 footer a:hover { color: var(--ink); }
 @media (max-width: 560px) { body { font-size: 17px; } main { padding-top: 36px; } .toc { columns: 1; } .lead { font-size: 19px; } h2 { margin-top: 44px; font-size: 25px; } .bar .go { padding: 0 14px; } .quiet { padding: 10px 6px; } }

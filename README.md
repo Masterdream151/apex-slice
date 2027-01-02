@@ -221,6 +221,10 @@ E = (segmentLength × lineWidth × layerHeight) / (π × (filamentDiameter / 2)�
 - Undo keeps as many steps as fit in 8 million triangles (3 million on phones and tablets).
 - Tree supports under very large flat overhangs are slow to slice and to print. Use grid supports there.
 
+## License
+
+Copyright © 2026-2027 ApexSlice. All rights reserved. The site is free to use, also for paid work, and what you make with it is yours. The code may not be copied or reused without permission; see [LICENSE](LICENSE) or write to support@apexslice.com.
+
 ## Third-party parts
 
 React, three.js, three-mesh-bvh, zustand, fflate, Tailwind CSS and Vite (MIT); lucide and delaunator (ISC); clipper2-ts, a port of Clipper2 (BSL-1.0); Manifold and the Roboto Slab font (Apache-2.0); the fonts Barlow, IBM Plex Mono, Fredoka, Pacifico and Allerta Stencil (OFL 1.1). The 3DBenchy model is by Creative Tools, released to the public domain under CC0.
