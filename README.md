@@ -56,6 +56,8 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 
 **Soft seam.** Quality, Soft seam: the outer wall starts as a wedge and fades out over it. Best on round shapes.
 
+**Layer height.** A tool on the left, or **V**. **Adaptive** lays thin layers on slopes and thick ones on upright walls; a slider goes from quality to speed, **Smoothing** spreads the changes. Or draw it: choose Finer or Thicker and rub up and down the model, or pull the curve beside it. The model shows the real layers, blue for finer and orange for thicker than normal. All objects on a plate share their layers, and every plate keeps its own.
+
 **Settings by height.** Click an object: other layer heights, infill, walls or supports between two heights.
 
 **Less color waste.** The prime tower gets only what each pair of colors needs: a lot from black to white, little from white to black.
@@ -70,6 +72,7 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 | Round or bevel edges | Pick one or more edges, set the size. Outer edges are taken off, inner corners are filled. |
 | Lengthen | Set a plane anywhere, at any angle, and pull the two halves apart. The cross-section fills the gap; everything else keeps its size. |
 | Cut | Cut along any plane, with alignment pins or sliding dovetails if you like. |
+| Smooth | **Brush:** rub over a spot with a finger or the mouse and bumps, facets and, if you like, edges even out; rub again or hold still for more. **Whole model:** Light, Medium or Strong, or the width of the bumps that should go. Round shapes keep their size, the bottom stays flat, paint stays where it was. |
 | Measure | Tap once for thickness or diameter, twice for the distance. Corners and edges catch the point. |
 | Make it lighter | On heavy models: fewer triangles, with the surface moving 0.01, 0.03 or 0.1 mm at most. |
 | Paint | Filaments: color surfaces. Supports: **Add** puts support under what you paint, also with automatic supports off; **Block** keeps automatic support away. Turn the model to see it from below. Seam: draw a line up the wall and the start of every layer goes there, or keep it away from a surface. |
@@ -145,6 +148,7 @@ The presets are starting points. Before a long job, print the calibration cube, 
 src/engine/     the slicer; no browser code, also runs in Node
   mesh.ts         1  weld vertices, repair winding
   slice.ts        2  cut triangles into closed contours
+  heights.ts         how high every layer is: even, by zones, adaptive, drawn by hand
   regions.ts      3  outlines, top/bottom skins, painted areas
   walls.ts        4  perimeters by polygon offset
   medial.ts          variable-width beads for thin walls and gaps
@@ -159,6 +163,8 @@ src/engine/     the slicer; no browser code, also runs in Node
   pipeline.ts        runs the stages in order
   settings.ts        every setting, and the built-in presets
   solid.ts           join, cut, split and stretch solids (Manifold kernel, own worker)
+  smooth.ts          evens out a mesh, whole or under a brush
+  clay.ts            the mesh it works on; lays triangles out anew where they cannot bend
 src/app/        state and everything that changes the plate
   topology.ts        which triangles touch, which form one flat face
   face.ts            push/pull: how corners move when a face does
@@ -169,6 +175,7 @@ src/app/        state and everything that changes the plate
   textframe.ts       moving, scaling and re-seating text
   combine.ts basics.ts   join, cut out, simple solids
   orient.ts          best side to print on
+  layers.ts          the layer heights one sees and draws
   session.ts         keeps the plate between visits
 src/fonts/      fontRegistry.ts: the library, categories, printability badges
 src/geometry/   textBuilder.ts: outlines, solids, bevels, bridges; finding and wiping old letters; readText.ts: which words and font they are
@@ -218,6 +225,7 @@ E = (segmentLength × lineWidth × layerHeight) / (π × (filamentDiameter / 2)�
 - Edits work on the triangles of the file, not on a CAD history. Very uneven or damaged meshes (scans, for example) have few flat faces to grab; Lengthen and Cut work on those too.
 - Rounded edges meet at corners as a mitre, not as a ball.
 - Support gaps are rounded to whole layers.
+- A smoothing brush much larger than a thin wall or a small pillar melts it. Use a brush about as large as the bumps.
 - The brush refines the mesh under its rim, so it also paints cleanly on large flat triangles. Brush paint imported from a 3MF is reduced to one filament per triangle.
 - Settings and the plate are kept in this browser only. Save a project to move them to another device.
 - Undo keeps as many steps as fit in 8 million triangles (3 million on phones and tablets).

@@ -14,6 +14,7 @@ import { ReportDialog } from './Report';
 import { PlateRow } from './Extra';
 import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
+import { brushSize } from '../app/smooth';
 import { removeText } from '../app/text';
 import { InlineTextEditor } from '../components/InlineTextEditor';
 import { toast, boxOfObject, geos, get, pickedPart, redo, set, setCursor, setLayers, shownParts, undo, useApp } from '../app/store';
@@ -23,6 +24,7 @@ import { isClosed } from '../geometry/textBuilder';
 import { tree } from '../app/geometry';
 import { Stage } from '../viewport/stage';
 import { Button, cx, IconButton, Menu, MenuItem, Segmented } from './bits';
+import { LayerBar } from './Layers';
 import { BackForward, PlatePanel, SaveItems, ToolPanel, ToolRail } from './Prepare';
 import { CodeLines, LayerRuler, MoveReadout, Stops, Telemetry, Timeline } from './Preview';
 import { Logo } from './Logo';
@@ -212,6 +214,7 @@ function Viewport({ stage, phone }: { stage: React.RefObject<Stage | null>; phon
 /** Helpers for automated tests, only reachable with #debug in the address. */
 const testing = (v: Stage | null) => ({
   /** open raised text: distance of its corners from the bodies below, along the line of sight and to the nearest point */
+  geos,
   volumes: () => get().objects.map((o) => o.parts.map((q) => geos.get(q.geo)!.volume * Math.abs(o.scale[0] * o.scale[1] * o.scale[2]))),
   save3mf: () => exportModel('3mf', 'plate'),
   /** mm² marked for and against supports */
@@ -236,7 +239,7 @@ const testing = (v: Stage | null) => ({
 
 function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObject<Stage | null>; open: () => void }) {
   const mode = useApp((s) => s.mode), any = useApp((s) => s.objects.length > 0), code = useApp((s) => s.showCode), result = useApp((s) => s.result);
-  const preview = mode === 'preview' && !!result, typing = useApp((s) => !!s.text);
+  const preview = mode === 'preview' && !!result, typing = useApp((s) => !!s.text), layers = useApp((s) => s.tool === 'layers');
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col gap-3 p-3 pb-[max(12px,env(safe-area-inset-bottom))]">
       <div className="flex min-h-0 flex-1 gap-3 [&>*]:min-h-0">
@@ -249,7 +252,7 @@ function Overlays({ phone, stage, open }: { phone: boolean; stage: React.RefObje
         {preview && !phone && <div className="flex min-h-0 flex-col gap-3"><Telemetry />{code && <div className="w-[420px] shrink-0"><CodeLines /></div>}</div>}
         {preview && phone && <div className="min-w-0 flex-1"><Telemetry phone />{code && <div className="mt-2"><CodeLines rows={5} /></div>}</div>}
         {!(preview && phone) && <span className="flex-1" />}
-        {!(preview && phone) && <ViewCube stage={stage} />}
+        {!(preview && phone) && <div className="flex min-h-0 flex-col items-end gap-2"><ViewCube stage={stage} />{!preview && any && layers && <LayerBar />}</div>}
         {preview && <div className="flex min-h-0 flex-col gap-2"><div className="min-h-0 flex-1"><LayerRuler /></div><div className="pointer-events-auto rounded-md bg-panel"><Stops /></div></div>}
       </div>
       {!any && mode === 'prepare' && <Empty open={open} />}
@@ -338,12 +341,12 @@ function BottomBar({ phone }: { phone: boolean }) {
 }
 /** One line that says what Slice will do. */
 function Summary() {
-  const p = useApp((s) => s.process), f = useApp((s) => s.filaments), objects = useApp((s) => s.objects), stops = useApp((s) => s.events.length);
+  const p = useApp((s) => s.process), f = useApp((s) => s.filaments), objects = useApp((s) => s.objects), stops = useApp((s) => s.events.length), drawn = useApp((s) => !!s.heights);
   const used = [...new Set(objects.flatMap((o) => shownParts(o).map((q) => Math.min(q.slot, f.length - 1))))].sort();
   const painted = objects.some((o) => o.parts.some((q) => !q.hidden && q.sup?.mark.includes(1))), own = p.vase ? 0 : objects.reduce((a, o) => a + (o.own ? 1 : 0) + o.parts.filter((q) => q.own).length, 0);
   return (
     <button type="button" onClick={() => set({ sidebar: true, tab: 'process' })} className="min-w-0 text-left">
-      <span className="block truncate font-medium">{p.adaptive ? `${p.layerMin} to ${p.layerMax}` : p.layerHeight} mm layers, {p.vase ? 'vase mode' : `${p.infillDensity} % ${p.infillPattern}`}</span>
+      <span className="block truncate font-medium">{p.adaptive || drawn ? `${p.layerMin} to ${p.layerMax}` : p.layerHeight} mm layers, {p.vase ? 'vase mode' : `${p.infillDensity} % ${p.infillPattern}`}</span>
       <span className="block truncate text-[13px] text-faint">{p.vase ? 1 : p.wallCount} {p.vase || p.wallCount === 1 ? 'wall' : 'walls'}, {p.support && !p.vase ? `${p.supportType} supports` : painted ? 'painted supports' : 'no supports'}{own ? `, ${own} with own settings` : ''}{used.length ? `, ${used.map((i) => f[i]?.material).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}` : ''}{stops ? `, ${stops} stop${stops > 1 ? 's' : ''}` : ''}</span>
     </button>
   );
@@ -440,7 +443,8 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
       if (k === 'escape') return run(s.text ? undo : pickedPart(s) ? () => set({ part: null }) : () => set({ selected: [], tool: 'move', menu: false }));
       if (k === 'a') return run(autoArrange);
       if (s.tool === 'paint' && (k === '[' || k === ']')) return run(() => set({ brush: { ...s.brush, kind: 'brush', radius: Math.round(Math.max(0.5, Math.min(50, s.brush.radius * (k === ']' ? 1.25 : 0.8))) * 2) / 2 || 0.5 } }));
-      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text', h: 'hollow', d: 'measure' } as const)[k as 'm'];
+      if (s.tool === 'smooth' && (k === '[' || k === ']')) return run(() => set({ smooth: { ...s.smooth, size: Math.max(0.5, Math.min(40, Math.round(brushSize(s) * (k === ']' ? 1.25 : 0.8) * 2 + (k === ']' ? 0.3 : -0.3)) / 2)) } }));
+      const tool = ({ m: 'move', r: 'rotate', s: 'scale', f: 'flat', p: 'paint', e: 'face', l: 'stretch', c: 'cut', t: 'detail', b: 'edge', x: 'text', h: 'hollow', d: 'measure', g: 'smooth', v: 'layers' } as const)[k as 'm'];
       if (tool) run(() => set({ tool, selected: s.selected.length || !s.objects.length ? s.selected : [s.objects[0].id] }));
     };
     window.addEventListener('keydown', key);

@@ -82,3 +82,11 @@ option { background: #222226; color: #ededf2; }
 .text-knob[data-on] { cursor: grabbing; }
 .text-knob[data-on]::before { inset: 0; }
 .text-stem { height: 2px; margin-top: -1px; transform-origin: 0 50%; background: var(--color-cyan); pointer-events: none; }
+
+/* slider: a thin track filled up to the knob, with a target a finger can hit */
+.slide { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 22px; margin: 0; background: transparent; cursor: pointer; touch-action: none; }
+.slide::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--color-cyan) var(--f), var(--color-line2) var(--f)); }
+.slide::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--color-cyan) var(--f), var(--color-line2) var(--f)); }
+.slide::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--color-ink); box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+.slide::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--color-ink); box-shadow: 0 1px 4px rgb(0 0 0 / .5); }
+@media (pointer: coarse) { .slide { height: 40px; } .slide::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -10px; } .slide::-moz-range-thumb { width: 24px; height: 24px; } }

@@ -115,7 +115,7 @@ function Facts({ r }: { r: Result }) {
 /* Canvas helper                                                        */
 /* ------------------------------------------------------------------ */
 
-function useCanvas(draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, deps: unknown[]) {
+export function useCanvas(draw: (c: CanvasRenderingContext2D, w: number, h: number) => void, deps: unknown[]) {
   const ref = useRef<HTMLCanvasElement>(null), fn = useRef(draw);
   fn.current = draw;
   const paint = (): void => {

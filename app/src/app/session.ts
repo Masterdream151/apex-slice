@@ -10,7 +10,7 @@ import type { LayerEvent } from '../engine/generate';
 import { allPlates } from './plates';
 import { geosOf, get, SceneObject, set, useApp } from './store';
 
-const plates = (): { plate: number; list: { id: string; objects: SceneObject[]; events: LayerEvent[] }[] } => { const s = get(); return { plate: s.plate, list: allPlates(s).map((p) => ({ id: p.id, objects: p.objects, events: p.events })) }; };
+const plates = (): { plate: number; list: { id: string; objects: SceneObject[]; events: LayerEvent[]; heights?: number[] | null }[] } => { const s = get(); return { plate: s.plate, list: allPlates(s).map((p) => ({ id: p.id, objects: p.objects, events: p.events, heights: p.heights })) }; };
 const LIMIT = 300e6; // bytes of mesh data worth keeping
 let kept = new Set<string>(), timer = 0, last: SceneObject[] | null = null, lastPlates: unknown = null, running = false;
 async function save(): Promise<void> {

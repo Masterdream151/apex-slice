@@ -8,10 +8,10 @@ import { uid } from './geometry';
 import { boxOfObject, get, Plate, SceneObject, set, State, toast, typing } from './store';
 import { pack } from './actions';
 
-const fresh = (): Plate => ({ id: uid('b'), objects: [], events: [], past: [], future: [] });
-const stored = (s: State): Plate[] => s.plates.map((p, i) => (i === s.plate ? { ...p, objects: s.objects, events: s.events, past: s.past, future: s.future } : p));
+const fresh = (): Plate => ({ id: uid('b'), objects: [], events: [], heights: null, past: [], future: [] });
+const stored = (s: State): Plate[] => s.plates.map((p, i) => (i === s.plate ? { ...p, objects: s.objects, events: s.events, heights: s.heights, past: s.past, future: s.future } : p));
 const shown = (list: Plate[], i: number): Partial<State> => ({
-  plates: list, plate: i, objects: list[i].objects, events: list[i].events, past: list[i].past, future: list[i].future,
+  plates: list, plate: i, objects: list[i].objects, events: list[i].events, heights: list[i].heights ?? null, past: list[i].past, future: list[i].future,
   selected: [], part: null, result: null, stale: true, mode: 'prepare', tool: 'move', playing: false, menu: false,
 });
 const ready = (): boolean => { typing.settle?.(); if (get().job) { toast('Wait until slicing is done, or cancel it, then change the plate.', 'info', 3000); return false; } return true; };

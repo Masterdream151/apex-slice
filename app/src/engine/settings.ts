@@ -106,7 +106,7 @@ export interface Process {
   // Quality
   layerHeight: number; firstLayerHeight: number;
   /** let the layer height follow the slope of the surface, between the two limits */
-  adaptive: boolean; layerMin: number; layerMax: number;
+  adaptive: boolean; layerMin: number; layerMax: number; /** 0 = fast to 100 = fine */ adaptDetail: number; /** mm over which the height changes gently */ adaptSoft: number;
   lineWidth: number; outerWidth: number; infillWidth: number; firstLayerWidth: number;
   seam: SeamMode;
   /** outline simplification tolerance */
@@ -374,7 +374,7 @@ export const FILAMENTS: Filament[] = [...PLAIN, ...brands((m) => PLAIN.find((f) 
 
 const STANDARD: Process = {
   id: 'standard', name: '0.20 mm Standard',
-  layerHeight: 0.2, firstLayerHeight: 0.2, adaptive: false, layerMin: 0.08, layerMax: 0.28,
+  layerHeight: 0.2, firstLayerHeight: 0.2, adaptive: false, layerMin: 0.08, layerMax: 0.28, adaptDetail: 50, adaptSoft: 2,
   lineWidth: 0.45, outerWidth: 0.42, infillWidth: 0.45, firstLayerWidth: 0.5,
   seam: 'aligned', resolution: 0.012, xyCompensation: 0, elephantFoot: 0.12,
   wallCount: 3, wallOrder: 'inner-outer', arachne: true, minFeature: 25, minBead: 85,

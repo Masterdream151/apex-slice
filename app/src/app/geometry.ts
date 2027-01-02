@@ -2,12 +2,16 @@
 import * as THREE from 'three';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { convexHull } from '../engine/adhesion';
+import { Clay } from '../engine/clay';
 import { ImportedObject } from '../io/types';
+import { shade } from './shade';
 import { forget } from './topology';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 
-export interface Geo { soft?: boolean;
+/** How it is shaded: every triangle flat, bends of less than 35° as one surface (letters laid over a curve), or that only between small triangles (smoothed models). */
+export type Soft = boolean | 'fine';
+export interface Geo { soft?: Soft;
   id: string;
   /** centred on the object's bounding box; 9 floats per triangle */
   positions: Float32Array;
@@ -20,11 +24,12 @@ let serial = 0;
 const visit = Math.floor(Math.random() * 36 ** 5).toString(36); // keeps ids apart from those of a plate restored from an earlier visit
 export const uid = (p: string): string => `${p}${visit}-${(++serial).toString(36)}`;
 
-/** `soft`: shade bends of less than 35° as one smooth surface (letters laid over a curve). */
-export function register(positions: Float32Array, id = uid('g'), soft = false): string {
+/** The name of a mesh says if it is finely shaded, so that this is still known on the next visit. */
+export function register(positions: Float32Array, id?: string, soft: Soft = !!id?.startsWith('fine') && 'fine'): string {
+  id ??= uid(soft === 'fine' ? 'fine-g' : 'g');
   const geometry = new THREE.BufferGeometry() as Geo['geometry'];
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  if (soft) soften(geometry); else geometry.computeVertexNormals();
+  light(geometry, soft);
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   let volume = 0;
@@ -34,7 +39,11 @@ export function register(positions: Float32Array, id = uid('g'), soft = false): 
   return id;
 }
 /** Meshes that were only kept for undo have no normals until they are shown again. */
-export function awake(g: Geo): Geo { if (!g.geometry.getAttribute('normal')) { if (g.soft) soften(g.geometry); else g.geometry.computeVertexNormals(); } return g; }
+export function awake(g: Geo): Geo { if (!g.geometry.getAttribute('normal')) light(g.geometry, g.soft ?? false); return g; }
+function light(geometry: THREE.BufferGeometry, soft: Soft): void {
+  if (soft === 'fine') { const c = new Clay(geometry.getAttribute('position').array as Float32Array), N = new Float32Array(c.m * 9); shade(c, Array.from({ length: c.m }, (_, t) => t), N); geometry.setAttribute('normal', new THREE.BufferAttribute(N, 3)); }
+  else if (soft) soften(geometry); else geometry.computeVertexNormals();
+}
 /** Normals averaged over the triangles around a corner, large ones counting more; sharp edges stay sharp. */
 function soften(geometry: THREE.BufferGeometry): void {
   const P = geometry.getAttribute('position').array, n = P.length / 9, F = new Float32Array(n * 3), N = new Float32Array(P.length), at = new Map<string, number[]>(), keys: string[] = [];
@@ -52,9 +61,16 @@ function soften(geometry: THREE.BufferGeometry): void {
   }
   geometry.setAttribute('normal', new THREE.BufferAttribute(N, 3));
 }
+let lent: { tree: MeshBVH; tris: number } | null = null;
+/** The next mesh is this one with its corners moved a little: it can take over the search tree and only has to fit the boxes again. */
+export const lend = (g: Geo): void => { lent = g.geometry.boundsTree ? { tree: g.geometry.boundsTree, tris: g.tris } : null; };
 /** Search tree for fast picking; `indirect` keeps triangle order intact, which painting relies on. */
 export function tree(g: Geo): MeshBVH {
   awake(g);
+  if (lent && !g.geometry.boundsTree && lent.tris === g.tris) {
+    const from = lent.tree; lent = null;
+    try { const t = MeshBVH.deserialize(MeshBVH.serialize(from, { cloneBuffers: true }), g.geometry, { setIndex: false } as never); t.refit(); g.geometry.boundsTree = t; } catch { /* a new one, then */ }
+  }
   return (g.geometry.boundsTree ??= new MeshBVH(g.geometry, { indirect: true } as never));
 }
 

@@ -11,6 +11,7 @@
 import {
   areaOf, diff, ExPoly, flat, hashPaths, inter, offset, offset2, opening, Path, Paths, Pt, SCALE, simplifyAll, thicken, toExPolys, U, union,
 } from './geom';
+import { inBand, LayerGrid } from './heights';
 import { IndexedMesh, buildMesh, MeshStats } from './mesh';
 import { sliceMesh } from './slice';
 import { Process } from './settings';
@@ -41,81 +42,6 @@ export type Own = Partial<Pick<Process, (typeof OWN_KEYS)[number]>>;
 export interface ObjectInput { id: string; name: string; parts: PartInput[]; /** other settings between two heights */ bands?: Band[] }
 /** From `z0` up to `z1` mm above the plate an object may have settings of its own, and its own layer height. */
 export interface Band { z0: number; z1: number; own: Own; layerHeight?: number }
-const inBand = (b: Band, z: number): boolean => z > b.z0 - 1e-6 && z < b.z1 - 1e-6;
-
-/** Vertical layout shared by all objects on the plate. */
-export interface LayerGrid {
-  count: number;
-  /** nozzle height while printing layer i (top of the layer), mm */
-  top: Float64Array;
-  height: Float64Array;
-  /** slicing plane (middle of the layer), mm */
-  mid: Float64Array;
-}
-export function layerGrid(maxZ: number, p: Process, meshes: IndexedMesh[] = [], bands: Band[] = []): LayerGrid {
-  // A layer exists when its mid-plane still cuts the model.
-  const n = maxZ <= p.firstLayerHeight / 2 ? 0 : Math.max(1, Math.ceil((maxZ - p.firstLayerHeight - 1e-6) / p.layerHeight + 0.5));
-  const list: [number, number][] = [];
-  const high = bands.filter((b) => b.layerHeight);
-  if (!p.adaptive && high.length && n) { // the thinnest wish wins; a layer ends where a band begins
-    const edges = high.flatMap((b) => [b.z0, b.z1]);
-    list.push([p.firstLayerHeight, p.firstLayerHeight]);
-    for (let z = p.firstLayerHeight; z < maxZ;) {
-      const wish = high.filter((b) => inBand(b, z + 0.005)).map((b) => b.layerHeight!);
-      let h = wish.length ? Math.min(...wish) : p.layerHeight;
-      const e = Math.min(...edges.filter((q) => q > z + 0.005)), left = e - z;
-      if (left < h * 1.5 && left > 0.04) h = left <= h + 1e-6 ? left : left / 2 >= 0.04 ? left / 2 : h;
-      h = Math.max(0.01, Math.round(h * 1000) / 1000); z = Math.round((z + h) * 1000) / 1000;
-      list.push([z, h]);
-    }
-  } else if (p.adaptive && n) {
-    const want = slopeProfile(maxZ, p, meshes);
-    list.push([p.firstLayerHeight, p.firstLayerHeight]);
-    for (let z = p.firstLayerHeight; z < maxZ;) {
-      let h = want(z, z);
-      for (let k = 0; k < 4; k++) h = Math.min(h, want(z, z + h));
-      h = Math.max(0.01, Math.round(h * 100) / 100); // whole hundredths
-      z = Math.round((z + h) * 1000) / 1000;
-      list.push([z, h]);
-    }
-  } else for (let i = 0; i < n; i++) list.push([p.firstLayerHeight + i * p.layerHeight, i ? p.layerHeight : p.firstLayerHeight]);
-  const top = Float64Array.from(list, (l) => l[0]), height = Float64Array.from(list, (l) => l[1]), mid = Float64Array.from(list, ([t, h]) => t - h / 2);
-  let count = list.length;
-  while (count > 1 && mid[count - 1] >= maxZ - 1e-6) count--;
-  return { count, top, height, mid };
-}
-/**
- * Wanted layer height by altitude, for adaptive layers.
- *
- * On a surface with unit normal n, a layer of height h leaves steps that stand h·|n.z| proud of
- * it. Keeping that at half the chosen layer height gives thin layers on shallow slopes and thick
- * ones on upright walls. The height may change by a quarter of its value from one layer to the
- * next, so no band stands out.
- */
-function slopeProfile(maxZ: number, p: Process, meshes: IndexedMesh[]): (from: number, to: number) => number {
-  const B = 0.02, N = Math.ceil(maxZ / B) + 2, LEVELS = 48, lo = Math.min(p.layerMin, p.layerMax), hi = Math.max(p.layerMin, p.layerMax);
-  // Surface area per bin and steepness level; ranges are added at their ends and summed up afterwards.
-  const area = Array.from({ length: LEVELS }, () => new Float32Array(N + 1));
-  for (const { verts: V, tris: T } of meshes) for (let t = 0; t < T.length; t += 3) {
-    const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, l = Math.hypot(x, y, z), nz = Math.abs(z) / (l || 1);
-    if (!l || nz > 0.9995) continue; // level faces have no steps
-    const z0 = Math.max(0, Math.floor(Math.min(V[a + 2], V[b + 2], V[c + 2]) / B)), z1 = Math.min(N - 1, Math.floor(Math.max(V[a + 2], V[b + 2], V[c + 2]) / B));
-    if (z1 < z0) continue;
-    const q = l / 2 / (z1 - z0 + 1), g = area[Math.min(LEVELS - 1, Math.floor(nz * LEVELS))];
-    g[z0] += q; g[z1 + 1] -= q;
-  }
-  const want = new Float64Array(N).fill(hi), run = new Float64Array(LEVELS);
-  for (let i = 0; i < N; i++) {
-    let seen = 0, k = LEVELS - 1;
-    for (let q = 0; q < LEVELS; q++) run[q] += area[q][i];
-    for (; k >= 0; k--) { seen += run[k]; if (seen > 0.05) break; } // about 1 mm of outline
-    if (k >= 0) want[i] = Math.max(lo, Math.min(hi, (p.layerHeight * 0.5) / ((k + 0.5) / LEVELS)));
-  }
-  for (let i = 1; i < N; i++) want[i] = Math.min(want[i], want[i - 1] + 0.25 * B);
-  for (let i = N - 2; i >= 0; i--) want[i] = Math.min(want[i], want[i + 1] + 0.25 * B);
-  return (from, to) => { let m = hi; for (let i = Math.max(0, Math.floor(from / B)); i <= Math.min(N - 1, Math.floor(to / B)); i++) if (want[i] < m) m = want[i]; return m; };
-}
 /** How many layers under layer i have to stay empty for an air gap of `gap` mm. */
 export function gapLayers(grid: LayerGrid, i: number, gap: number): number {
   let g = 0;
@@ -458,7 +384,7 @@ export type Skin = Pick<Island, 'top' | 'bottom' | 'bridge' | 'solid' | 'sparse'
 export function skinInputs(o: SlicedObject, p: Process, grid: LayerGrid): { islands: Island[]; inputs: SkinInput[] } {
   const n = o.layers.length;
   // With layers of different height a shell is as thick as it would be with the normal height.
-  const spans = (count: number, dir: 1 | -1): number | number[] => (!p.adaptive || !count ? count : Array.from({ length: n }, (_, i) => {
+  const same = !p.adaptive && grid.height.every((h, i) => i === 0 || i >= grid.count || h >= p.layerHeight - 1e-6), spans = (count: number, dir: 1 | -1): number | number[] => (same || !count ? count : Array.from({ length: n }, (_, i) => {
     const thick = count * p.layerHeight - 1e-6;
     let s = 1, t = 0;
     for (let k = dir === 1 ? i + 1 : i - 1; k >= 0 && k < n && (t += grid.height[k]) < thick; k += dir) s++;

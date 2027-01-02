@@ -92,6 +92,10 @@ export function Toggle({ value, onChange, id, label }: { value: boolean; onChang
   );
 }
 
+/** For values that are found by feel; a number field beside it shows and takes the exact one. */
+export function Slider({ value, min, max, step = 1, onChange, label, className }: { value: number; min: number; max: number; step?: number; onChange: (v: number) => void; label: string; className?: string }) {
+  return <input type="range" aria-label={label} value={value} min={min} max={max} step={step} onChange={(e) => onChange(Number(e.target.value))} className={cx('slide', className)} style={{ '--f': `${((Math.min(max, Math.max(min, value)) - min) / (max - min)) * 100}%` } as React.CSSProperties} />;
+}
 export function Segmented<T extends string>({ value, options, onChange, className }: { value: T; options: readonly (readonly [T, ReactNode, string?])[]; onChange: (v: T) => void; className?: string }) {
   return (
     <div role="tablist" className={cx('flex rounded-md border border-line bg-coal p-0.5', className)}>

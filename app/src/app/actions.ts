@@ -22,7 +22,7 @@ import { savedText, saveFile } from './save';
 import { addPlate, allPlates, goPlate, plateShift } from './plates';
 import { hooks, openGcode } from './slicer';
 import { twin } from './text';
-import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, patchFilament, patchPrinter, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing } from './store';
+import { boxOfObject, dropped, edit, editSelected, shownParts, fitSlots, get, matrixOf, patchFilament, patchPrinter, persistable, restore, SceneObject, ScenePart, set, Sup, toast, transformSelected, typing, goodHeights, type State } from './store';
 
 /** Turn an imported mesh into a plate object, centred on the bed and resting at Z = 0. */
 export function addObject(src: ImportedObject, opts: { sample?: string; select?: boolean; test?: PrintTest } = {}): SceneObject {
@@ -166,8 +166,9 @@ function spread(list: ImportedObject[], on: number[], used: number[]): void {
 }
 /** A plate saved by this app: parts return to their places, settings come along. */
 function openProject(plan: string, buf: ArrayBuffer, name: string): void {
-  let saved: Parameters<typeof restore>[0], texts: unknown, hidden: unknown, bands: unknown, tests: unknown, on: unknown, stops: unknown;
-  try { ({ saved, texts, hidden, bands, tests, on, stops } = JSON.parse(plan)); } catch { saved = undefined; }
+  let saved: Parameters<typeof restore>[0], texts: unknown, hidden: unknown, bands: unknown, tests: unknown, on: unknown, stops: unknown, heights: unknown;
+  try { ({ saved, texts, hidden, bands, tests, on, stops, heights } = JSON.parse(plan)); } catch { saved = undefined; }
+  const before = { events: get().events, heights: get().heights }, its = (l: unknown, i: number): unknown => (Array.isArray(l) ? l[i] : undefined), own = (i: number): Partial<State> => ({ events: restore({ events: (its(stops, i) ?? []) as unknown[] }).events ?? [], heights: goodHeights(its(heights, i)) });
   const at = Array.isArray(on) ? on.map(Number) : [], count = Math.max(1, ...at.map((k) => k + 1));
   if (saved) { const { myPrinters: _a, myFilaments: _b, myProcesses: _c, ...rest } = restore(saved); set({ ...rest, stale: true }); }
   const list = parse3MF(buf, name, Math.max(1, get().printer.slots)).map((src, k): SceneObject => {
@@ -177,9 +178,10 @@ function openProject(plan: string, buf: ArrayBuffer, name: string): void {
   if (count > 1) { // a whole project: it replaces everything, plate by plate
     typing.settle?.();
     const was = get().plates.some((p, i) => i !== get().plate && p.objects.length);
-    if (was) { for (let i = 0; i < count; i++) { addPlate(); edit(list.filter((_, k) => (at[k] ?? 0) === i), []); } } else {
-      edit(list.filter((_, k) => (at[k] ?? 0) === 0), []);
-      for (let i = 1; i < count; i++) { addPlate(); edit(list.filter((_, k) => at[k] === i), []); if (Array.isArray(stops) && Array.isArray(stops[i])) set({ events: restore({ events: stops[i] }).events ?? [] }); }
+    if (was) set(before); // what stands here stays as it is
+    if (was) { for (let i = 0; i < count; i++) { addPlate(); edit(list.filter((_, k) => (at[k] ?? 0) === i), []); set(own(i)); } } else {
+      edit(list.filter((_, k) => (at[k] ?? 0) === 0), []); set(own(0));
+      for (let i = 1; i < count; i++) { addPlate(); edit(list.filter((_, k) => at[k] === i), []); set(own(i)); }
       goPlate(get().plates.length - count);
     }
   } else edit(list, []);
@@ -237,7 +239,7 @@ export async function exportModel(kind: 'stl' | '3mf', what: 'selected' | 'plate
   const data = await busy('Preparing the file', async () => {
     await new Promise((r) => setTimeout(r, 30)); // let the interface show it
     const out3 = kind === '3mf' ? outgoing(list, true).map((o, k): OutObject => { if (!on) return o; const m = Array.from(o.matrix), [dx, dy] = plateShift(on[k], all.length, s.printer.bedX, s.printer.bedY); m[12] += dx; m[13] += dy; return { ...o, matrix: m, plate: on[k] }; }) : [];
-    if (kind === '3mf') return write3MF(out3, s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), on, stops: several ? all.map((p) => p.events) : undefined, bands: list.map((o) => o.bands ?? null), tests: list.map((o) => o.test ?? null), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
+    if (kind === '3mf') return write3MF(out3, s.filaments.map((f) => f.color), JSON.stringify({ app: 'ApexSlice', version: 1, saved: persistable(s), on, stops: several ? all.map((p) => p.events) : undefined, heights: several ? all.map((p) => p.heights ?? null) : undefined, bands: list.map((o) => o.bands ?? null), tests: list.map((o) => o.test ?? null), texts: list.map(packTexts), hidden: list.map((o) => o.parts.flatMap((p, i) => (p.hidden ? [i] : []))) }));
     const out = await Promise.all(outgoing(list).map((o, i) => fused(o, list[i])));
     // Around the origin and standing on Z = 0, as other programs expect.
     const b = new THREE.Box3(), c = new THREE.Vector3();

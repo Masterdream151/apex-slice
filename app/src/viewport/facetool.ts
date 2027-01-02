@@ -44,6 +44,8 @@ export interface Tool3D {
   down(e: PointerEvent, hit: THREE.Intersection | null): boolean;
   drag(e: PointerEvent): void;
   up(): void;
+  /** two fingers came down one after the other: it was the view they wanted to move, so forget what the first one did */
+  cancel?(): void;
   tap(hit: THREE.Intersection | null, e: PointerEvent): void;
   sync(s: State, p: State | null): void;
   /** after every drawn picture */

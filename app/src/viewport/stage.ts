@@ -12,6 +12,9 @@ import { inTurn } from '../app/model';
 import { keepSkin, pruneSkins, Skin, skinOf } from '../app/paint';
 import { HollowTool } from './hollowtool';
 import { MeasureTool } from './measuretool';
+import { SmoothTool } from './smoothtool';
+import { LayerTool } from './layertool';
+import { LAYER_FRAGMENT, LAYER_VERTEX, layerView } from './layerview';
 import { marksOf, pickMarks, supSkin } from '../app/marks';
 import type { Marks } from '../engine/regions';
 import { hooks } from '../app/slicer';
@@ -127,7 +130,7 @@ export class Stage implements View {
     this.note.className = 'pointer-events-none absolute left-0 top-0 z-10 hidden whitespace-nowrap rounded-md border border-line2 bg-panel px-2 py-1 font-medium shadow-lg shadow-black/50';
     host.append(this.note);
     const face = new FaceTool(this), stretch = new PlaneTool(this, 'stretch'), cut = new PlaneTool(this, 'cut'), detail = new DetailTool(this), edge = new EdgeTool(this), text = new TextTool(this), hollow = new HollowTool(this);
-    this.shapers = { face, edge, stretch, cut, detail, text, hollow, measure: new MeasureTool(this) };
+    this.shapers = { face, edge, stretch, cut, detail, text, hollow, measure: new MeasureTool(this), smooth: new SmoothTool(this), layers: new LayerTool(this) };
     this.text = text;
     hooks.text = (v) => text.apply(v);
     hooks.letters = (o, p) => this.spotOn(o, p);
@@ -293,7 +296,7 @@ export class Stage implements View {
         mat.vertexColors = painted;
         const base = bad ? '#ff5a67' : painted ? '#ffffff' : s.filaments[Math.min(q.slot, s.filaments.length - 1)]?.color ?? '#cccccc';
         mat.color.set(base);
-        mat.emissive.set(s.mode !== 'prepare' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
+        mat.emissive.set(s.mode !== 'prepare' || s.tool === 'layers' || !sel.has(o.id) || (one && one.p.id !== q.id) ? '#000000' : one ? '#0f5260' : '#0b3a44');
         const ghost = s.mode === 'preview', clear = !ghost && s.tool === 'hollow' && s.hollow.xray && !!fullOf(q);
         mat.transparent = ghost || clear; mat.opacity = ghost ? 0.12 : clear ? 0.34 : 1; mat.depthWrite = !ghost && !clear; mat.side = clear ? THREE.DoubleSide : THREE.FrontSide;
         mat.userData.over.value = (s.showOverhangs || (marking(s) && s.brush.what === 'support')) && !ghost ? Math.sin((s.process.supportAngle * Math.PI) / 180) : 2;
@@ -318,8 +321,9 @@ export class Stage implements View {
     // Overhang view: tint faces that lean further out than the support threshold.
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uOver = over; sh.uniforms.uSoft = soft;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vDown;').replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDown = -normalize(mat3(modelMatrix) * objectNormal * sign(determinant(mat3(modelMatrix)))).z;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vDown;\nuniform float uOver;\nuniform float uSoft;').replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = uSoft > 0.5 ? vec3(1.0, 0.62, 0.05) : mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));');
+      sh.uniforms.uLayerOn = layerView.on; sh.uniforms.uLayerTex = layerView.tex; sh.uniforms.uLayerTop = layerView.top; sh.uniforms.uLayerAt = layerView.at;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nvarying float vDown;\n${LAYER_VERTEX.declare}`).replace('#include <project_vertex>', `#include <project_vertex>\n${LAYER_VERTEX.main}`).replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvDown = -normalize(mat3(modelMatrix) * objectNormal * sign(determinant(mat3(modelMatrix)))).z;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vDown;\nuniform float uOver;\nuniform float uSoft;\n${LAYER_FRAGMENT.declare}`).replace('#include <color_fragment>', '#include <color_fragment>\nif (vDown > uOver) diffuseColor.rgb = uSoft > 0.5 ? vec3(1.0, 0.62, 0.05) : mix(vec3(1.0, 0.42, 0.05), vec3(1.0, 0.08, 0.16), clamp((vDown - uOver) / max(0.05, 1.0 - uOver), 0.0, 1.0));\n' + LAYER_FRAGMENT.main);
     };
     const m = new THREE.Mesh(g.geometry, mat) as PartMesh;
     m.userData.geo = q.geo; m.receiveShadow = true; m.matrixAutoUpdate = false;
@@ -570,14 +574,18 @@ export class Stage implements View {
     if (e.pointerType === 'touch') {
       this.fingers.add(e.pointerId);
       if (this.fingers.size > 1) { // a second finger zooms; while something is being moved it is ignored
-        if (performance.now() - this.downAt.t < 700 && this.downAt.far < 14 && this.dragging && !this.tool && !this.stroke) this.letGo(); // the fingers of a pinch rarely land together
+        if (e.timeStamp - this.downAt.t < 700 && this.downAt.far < 14 && this.dragging && !this.tool && !this.stroke) this.letGo(); // the fingers of a pinch rarely land together
+        if (e.timeStamp - this.downAt.t < 350 && this.downAt.far < 14) { // nor does the first finger of a pinch want to paint or smooth anything
+          if (this.stroke) { this.stroke = null; this.sync(get(), null); this.orbit.enabled = true; this.orbit.enableRotate = false; }
+          else if (this.shaping && this.tool?.cancel) { this.tool.cancel(); this.shaping = false; this.orbit.enabled = true; this.orbit.enableRotate = false; }
+        }
         if (this.dragging || this.shaping || this.stroke || this.gizmo.dragging) { e.stopImmediatePropagation(); return; }
         this.press = null; this.through = null;
         (this.gizmo as unknown as { enabled: boolean }).enabled = false; // the handles are not for a second finger
         return;
       }
     }
-    this.lead = e.pointerId; this.downAt = { t: performance.now(), x: e.clientX, y: e.clientY, far: 0 };
+    this.lead = e.pointerId; this.downAt = { t: e.timeStamp, x: e.clientX, y: e.clientY, far: 0 };
     this.pin = this.middle();
     if (e.button !== 0) return;
     if (s.mode !== 'prepare') return;
@@ -590,11 +598,11 @@ export class Stage implements View {
     const hit = this.pick(e), id = (hit?.object.userData.object as string) ?? null, part = (hit?.object.userData.part as string) ?? null;
     if (hit) this.pin = hit.point.clone();
     if (this.tool) {
-      if (this.tool.down(e, hit)) { this.shaping = true; this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); }
+      if (this.tool.down(e, hit)) { this.shaping = true; if (this.tool.cancel && e.pointerType === 'touch') this.orbit.enableRotate = false; else this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); }
       this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: false, add: false, low: false, far: 0, box: null };
       return;
     }
-    if (s.tool === 'paint' && hit && id) { this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); this.beginStroke(hit, e); return; }
+    if (s.tool === 'paint' && hit && id) { if (e.pointerType === 'touch') this.orbit.enableRotate = false; else this.orbit.enabled = false; this.canvas.setPointerCapture(e.pointerId); this.beginStroke(hit, e); return; }
     const canDrag = !!id && s.tool === 'move' && (e.pointerType === 'mouse' || s.selected.includes(id));
     this.press = { x: e.clientX, y: e.clientY, id, part, hit: hit?.point.clone() ?? null, moved: false, drag: canDrag, add: e.shiftKey || e.ctrlKey || e.metaKey, low: Math.abs(this.ray.ray.direction.z) < 0.25, far: hit?.distance ?? 0, box: null };
     // With a finger, two of them may still follow to zoom, so only turning is held back until this one moves.

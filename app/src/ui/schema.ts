@@ -31,6 +31,8 @@ export const PROCESS_SECTIONS: Section<Process>[] = [
       { key: 'adaptive', label: 'Adaptive layers', basic: true, hint: 'Thin layers where the surface slopes gently, thick ones on upright walls. Layer height then sets how fine the steps get.' },
       { key: 'layerMin', label: 'Thinnest layer', unit: 'mm', min: 0.04, max: 0.6, step: 0.02, show: (p) => p.adaptive },
       { key: 'layerMax', label: 'Thickest layer', unit: 'mm', min: 0.04, max: 0.9, step: 0.02, show: (p) => p.adaptive, hint: 'Stay below 75 % of the nozzle diameter.' },
+      { key: 'adaptDetail', label: 'Quality', unit: '%', min: 0, max: 100, step: 5, show: (p) => p.adaptive, hint: '100 keeps the steps on slopes as small as it can, 0 prints fastest. The Layer height tool shows what comes out.' },
+      { key: 'adaptSoft', label: 'Smoothing', unit: 'mm', min: 0, max: 30, step: 1, digits: 1, show: (p) => p.adaptive, hint: 'Spreads changes in layer height over this distance, so no band stands out.' },
       { key: 'firstLayerHeight', label: 'First layer height', unit: 'mm', min: 0.05, max: 1, step: 0.02, hint: 'A thicker first layer forgives an uneven bed.' },
       { key: 'outerWidth', label: 'Outer wall width', unit: 'mm', min: 0.1, max: 2, step: 0.01, hint: 'Width of the visible bead. Close to the nozzle diameter gives the sharpest detail.' },
       { key: 'lineWidth', label: 'Inner wall width', unit: 'mm', min: 0.1, max: 2, step: 0.01, hint: 'Also used for the prime tower.' },

@@ -80,7 +80,7 @@ export interface Result {
   printer: Printer; filaments: Filament[]; process: Process | null;
 }
 export type Mode = 'prepare' | 'preview';
-export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text' | 'hollow' | 'measure';
+export type Tool = 'move' | 'rotate' | 'scale' | 'flat' | 'paint' | 'face' | 'edge' | 'stretch' | 'cut' | 'detail' | 'text' | 'hollow' | 'measure' | 'smooth' | 'layers';
 export type FaceMode = 'pull' | 'move' | 'tilt' | 'size';
 /** What the push/pull panel needs to know about the selected face. All lengths in mm. */
 export interface FaceInfo {
@@ -118,9 +118,9 @@ export interface DetailInfo { x: number; y: number; round: boolean; thick: numbe
 export type ColorBy = 'feature' | 'layertime' | 'speed' | 'flow' | 'width' | 'fan' | 'tool';
 export interface Toast { id: number; kind: 'info' | 'good' | 'warn' | 'bad'; text: string }
 
-export interface Snap { objects: SceneObject[]; selected: string[]; /** only on steps that changed these */ filaments?: Filament[]; process?: Process }
+export interface Snap { objects: SceneObject[]; selected: string[]; /** only on steps that changed these */ filaments?: Filament[]; process?: Process; heights?: number[] | null }
 /** One plate of the project. */
-export interface Plate { id: string; objects: SceneObject[]; events: LayerEvent[]; past: Snap[]; future: Snap[] }
+export interface Plate { id: string; objects: SceneObject[]; events: LayerEvent[]; /** layer heights drawn by hand, see engine/heights.ts */ heights?: number[] | null; past: Snap[]; future: Snap[] }
 /** A measured point, on the bed. */
 export interface MeasureSpot { o: string; at: number[]; /** away from the surface */ out: number[]; snap: 'corner' | 'edge' | null; flat: boolean; dia?: number; hole?: boolean; thick?: number }
 export interface State {
@@ -165,6 +165,8 @@ export interface State {
   cut: CutOptions;
   detail: Detail; placed: DetailInfo | null;
   hollow: Hollow;
+  /** Smooth tool: the brush (radius in mm, null = by the size of the model; strength in %) or the whole model (light 0 to strong 2, or null = bumps up to `bump` mm wide); whether sharp edges stay, for each */
+  smooth: { how: 'brush' | 'all'; size: number | null; force: number; edges: boolean; level: 0 | 1 | 2 | null; bump: number; keep: boolean };
   /** text tool: add or edit, or wipe old lettering and write anew */
   /** by a tap, or by a box drawn over the model; `textWipe`: the box takes old lettering off first */
   textKind: 'add' | 'box'; textWipe: boolean; text: TextEdit | null;
@@ -173,6 +175,10 @@ export interface State {
 
   /** pauses and filament changes by height */
   events: LayerEvent[];
+  /** layer heights drawn by hand on the plate in view; null = none */
+  heights: number[] | null;
+  /** Layer height tool: what rubbing over the model does, and how far up and down it reaches (mm, null = by the size of the model) */
+  layers: { how: 'fine' | 'thick' | 'back'; wide: number | null };
 
   job: { stage: string; f: number } | null;
   result: Result | null;
@@ -201,10 +207,12 @@ export const HIDE_DEFAULT = (1 << Feat.Travel) | (1 << Feat.Wipe);
 /** Null where storage is missing or blocked; in a sandboxed frame even reading the name throws. */
 const store = (() => { try { localStorage.getItem('x'); return localStorage; } catch { return null; } })();
 const KEY = 'apexslice.v1';
-interface Saved { printer?: unknown; filaments?: unknown[]; process?: unknown; myPrinters?: unknown[]; myFilaments?: unknown[]; myProcesses?: unknown[]; basic?: boolean; clearance?: number; events?: unknown[] }
+interface Saved { printer?: unknown; filaments?: unknown[]; process?: unknown; myPrinters?: unknown[]; myFilaments?: unknown[]; myProcesses?: unknown[]; basic?: boolean; clearance?: number; events?: unknown[]; heights?: unknown }
 export function defaults(): Pick<State, 'printer' | 'filaments' | 'process'> {
   return { printer: PRINTERS[0], filaments: SLOT_COLORS.slice(0, 4).map((color, i) => ({ ...FILAMENTS[0], color, name: i ? FILAMENTS[0].name : FILAMENTS[0].name })), process: PROCESSES[0] };
 }
+/** Drawn layer heights from a file or an earlier visit, if they make sense. */
+export function goodHeights(h: unknown): number[] | null { return Array.isArray(h) && h.length < 5000 && h.every((v) => Number.isFinite(v) && Math.abs(v as number) <= 100) ? (h as number[]) : null; }
 export function restore(d: Saved | null | undefined): Partial<State> {
   if (!d) return {};
   const b = defaults(), list = <T extends object>(a: unknown[] | undefined, base: T): T[] => (Array.isArray(a) ? a.map((x) => mergeProfile(base, x)) : []);
@@ -213,10 +221,10 @@ export function restore(d: Saved | null | undefined): Partial<State> {
     filaments: Array.isArray(d.filaments) && d.filaments.length ? d.filaments.map((f, i) => mergeProfile(b.filaments[i % 4], f)) : b.filaments,
     myPrinters: Array.isArray(d.myPrinters) ? d.myPrinters.map(mergePrinter) : [], myFilaments: list(d.myFilaments, FILAMENTS[0]), myProcesses: list(d.myProcesses, PROCESSES[0]),
     basic: d.basic ?? true, clearance: d.clearance ?? 6,
-    events: (Array.isArray(d.events) ? d.events : []).filter((e): e is LayerEvent => !!e && typeof e === 'object' && Number.isFinite((e as LayerEvent).z) && ['pause', 'swap'].includes((e as LayerEvent).kind)),
+    events: (Array.isArray(d.events) ? d.events : []).filter((e): e is LayerEvent => !!e && typeof e === 'object' && Number.isFinite((e as LayerEvent).z) && ['pause', 'swap'].includes((e as LayerEvent).kind)), heights: goodHeights(d.heights),
   };
 }
-export const persistable = (s: State): Saved => ({ printer: s.printer, filaments: s.filaments, process: s.process, myPrinters: s.myPrinters, myFilaments: s.myFilaments, myProcesses: s.myProcesses, basic: s.basic, clearance: s.clearance, events: s.events });
+export const persistable = (s: State): Saved => ({ printer: s.printer, filaments: s.filaments, process: s.process, myPrinters: s.myPrinters, myFilaments: s.myFilaments, myProcesses: s.myProcesses, basic: s.basic, clearance: s.clearance, events: s.events, heights: s.heights });
 function readSaved(): Partial<State> { try { return restore(JSON.parse(store?.getItem(KEY) ?? 'null')); } catch { return {}; } }
 
 export const useApp = create<State>()(() => ({
@@ -229,8 +237,8 @@ export const useApp = create<State>()(() => ({
   face: { mode: 'pull', keep: false, carry: true, bend: 25, info: null }, busy: null,
   edge: { kind: 'round', size: 2, corners: false, info: null },
   plane: { axis: 'z', tilt: false, info: null }, cut: { keep: 'both', stand: false, pins: false, dove: false, count: 2, dia: 5, gap: 0.2 },
-  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, hollow: { scope: 'all', wall: 2, xray: true, clear: true, holes: false, dia: 4, shape: 'round', where: 'low', count: 1, plugs: false, gap: 0.15, spots: [] }, textKind: 'add', textWipe: false, text: null,
-  events: [], job: null, result: null, stale: false,
+  detail: { shape: 'screw', dia: 8, w: 20, h: 12, r: 2, flats: 10, screw: 'M3', head: 'plain', art: null, wide: 30, act: 'cut', height: 1, depth: 1, through: true, slot: null, turn: 0 }, placed: null, smooth: { how: 'brush', size: null, force: 50, edges: false, level: 1, bump: 1.5, keep: true }, hollow: { scope: 'all', wall: 2, xray: true, clear: true, holes: false, dia: 4, shape: 'round', where: 'low', count: 1, plugs: false, gap: 0.15, spots: [] }, textKind: 'add', textWipe: false, text: null,
+  events: [], heights: null, layers: { how: 'fine', wide: null }, job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
   dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,
   toasts: [], reporting: null, finding: false, find: '',
@@ -242,7 +250,7 @@ export const set = useApp.setState;
 // Remember settings between visits (this browser only).
 let saveTimer = 0;
 useApp.subscribe((s, p) => {
-  if (s.printer === p.printer && s.filaments === p.filaments && s.process === p.process && s.myPrinters === p.myPrinters && s.myFilaments === p.myFilaments && s.myProcesses === p.myProcesses && s.basic === p.basic && s.clearance === p.clearance && s.events === p.events) return;
+  if (s.printer === p.printer && s.filaments === p.filaments && s.process === p.process && s.myPrinters === p.myPrinters && s.myFilaments === p.myFilaments && s.myProcesses === p.myProcesses && s.basic === p.basic && s.clearance === p.clearance && s.events === p.events && s.heights === p.heights) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => { try { store?.setItem(KEY, JSON.stringify(persistable(get()))); } catch { /* storage full or blocked */ } }, 400);
 });
@@ -314,7 +322,7 @@ export function edit(objects: SceneObject[], selected = get().selected): void {
   set({
     objects, selected: selected.filter((id) => objects.some((o) => o.id === id)),
     past: remembered([...s.past.slice(-60), { objects: s.objects, selected: s.selected }], objects), future: [], stale: true,
-    ...(objects.length || !s.events.length ? {} : { events: [] }), // stops belong to what stood on the plate
+    ...(objects.length || !s.events.length ? {} : { events: [] }), ...(objects.length || !s.heights ? {} : { heights: null }), // stops and drawn layer heights belong to what stood on the plate
   });
 }
 /** what undo returns to while a text is typed */
@@ -353,7 +361,7 @@ export function editSelected(f: (o: SceneObject) => SceneObject): void {
 /** Apply a transform change and keep the object on the plate if auto-drop is on. */
 export const transformSelected = (f: (o: SceneObject) => SceneObject): void => editSelected((o) => { const q = f(o); return get().autoDrop ? dropped(q) : q; });
 /** The step to go back to, with the settings only if this step is about them. */
-const here = (s: State, like: Snap): Snap => ({ objects: s.objects, selected: s.selected, ...(like.filaments ? { filaments: s.filaments } : {}), ...(like.process ? { process: s.process } : {}) });
+const here = (s: State, like: Snap): Snap => ({ objects: s.objects, selected: s.selected, ...(like.filaments ? { filaments: s.filaments } : {}), ...(like.process ? { process: s.process } : {}), ...(like.heights !== undefined ? { heights: s.heights } : {}) });
 /** Changes to objects show in the 3D view, so go there. */
 const goTo = (s: State, p: Snap): Partial<State> => ({ ...p, stale: true, ...(s.mode === 'preview' && p.objects !== s.objects ? { mode: 'prepare' as const, playing: false } : {}) });
 export function undo(): void {
@@ -369,6 +377,12 @@ export function redo(): void {
   lastSetting = '';
   if (f) set({ ...goTo(s, f), future: s.future.slice(1), past: [...s.past, here(s, f)] });
   if (f?.filaments) fitSlots();
+}
+/** Take over layer heights drawn by hand, as one step to go back to. */
+export function drawHeights(next: number[] | null): void {
+  const s = get(), heights = next?.some((v) => Math.round(v)) ? next.map(Math.round) : null;
+  lastSetting = '';
+  if (JSON.stringify(heights) !== JSON.stringify(s.heights)) set({ heights, past: remembered([...s.past.slice(-60), { objects: s.objects, selected: s.selected, heights: s.heights }], s.objects), future: [], stale: true });
 }
 let lastSetting = '', lastAt = 0;
 /** Make a settings change one step to go back to; dragging a color or a number counts as one. */

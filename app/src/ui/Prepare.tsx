@@ -12,6 +12,8 @@ import { HollowEntry, HollowIcon, HollowPanel } from './HollowPanel';
 import { Heights, Lighter, MeasurePanel } from './Extra';
 import { addPlate, sendToPlate } from '../app/plates';
 import { OwnSettings, OwnSign } from './Own';
+import { SmoothEntry, SmoothIcon, SmoothPanel } from './Smooth';
+import { LayersIcon, LayersPanel } from './Layers';
 import { orientSelected } from '../app/orient';
 import { geos } from '../app/geometry';
 import { boxOfPart, movePart, pick, recolor, removePart, rename, scalePart, slotsOf, toggleHidden, trisOf, turnPart } from '../app/parts';
@@ -34,8 +36,8 @@ type Entry = [Tool, string, React.ReactNode];
 /** Where it stands, what shape it has, what colour it is. */
 const TOOLS: Entry[][] = [
   [['move', 'Move (M)', <Move size={18} />], ['rotate', 'Rotate (R)', <Rotate3d size={18} />], ['scale', 'Scale (S)', <Scaling size={18} />], ['flat', 'Lay flat (F)', <FlatIcon />]],
-  [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['hollow', 'Hollow out (H)', <HollowIcon />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
-  [['paint', 'Paint filaments, supports or the seam (P)', <Brush size={18} />], ['measure', 'Measure (D)', <Ruler size={18} />]],
+  [['face', 'Push or pull a face (E)', <PullIcon />], ['edge', 'Round or bevel edges (B)', <SquareRoundCorner size={18} />], ['stretch', 'Lengthen (L)', <UnfoldVertical size={18} />], ['cut', 'Cut (C)', <Scissors size={18} />], ['hollow', 'Hollow out (H)', <HollowIcon />], ['smooth', 'Smooth (G)', <SmoothIcon />], ['detail', 'Add a hole, shape or logo (T)', <Shapes size={18} />], ['text', 'Add, edit or replace text (X)', <Type size={18} />]],
+  [['paint', 'Paint filaments, supports or the seam (P)', <Brush size={18} />], ['layers', 'Layer height (V)', <LayersIcon />], ['measure', 'Measure (D)', <Ruler size={18} />]],
 ];
 
 /** One step back and forward again. In the top bar, so they are there whatever is open. */
@@ -170,11 +172,11 @@ export function ToolPanel({ phone }: { phone?: boolean }) {
   const sel = s.objects.filter((o) => s.selected.includes(o.id));
   const o = sel[0], one = pickedPart(s);
   if (!s.objects.length) return null;
-  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text', hollow: 'Hollow out', measure: 'Measure' }[s.tool];
+  const title = { move: 'Move', rotate: 'Rotate', scale: 'Scale', flat: 'Lay flat', paint: 'Paint', face: 'Push or pull a face', edge: 'Round or bevel edges', stretch: 'Lengthen', cut: 'Cut', detail: 'Hole, shape or logo', text: 'Text', hollow: 'Hollow out', measure: 'Measure', smooth: 'Smooth', layers: 'Layer height' }[s.tool];
   return (
     <div className={cx('card see scroll pointer-events-auto p-3', phone ? 'max-h-full w-full' : 'min-h-0 w-[248px]')}>
       <h2 className={cx('mb-2 flex items-baseline justify-between gap-2 font-semibold', phone && s.tool === 'detail' && 'sr-only')}>{title}{one && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="min-w-0 truncate text-[13px] font-normal text-cyan">{one.p.name}</span>}{sel.length > 1 && ['move', 'rotate', 'scale'].includes(s.tool) && <span className="text-[13px] font-normal text-faint">{sel.length} objects</span>}</h2>
-      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : s.tool === 'hollow' ? <HollowPanel /> : s.tool === 'measure' ? <MeasurePanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
+      {s.tool === 'face' ? <FacePanel /> : s.tool === 'stretch' || s.tool === 'cut' ? <PlanePanel cut={s.tool === 'cut'} /> : s.tool === 'detail' ? <DetailPanel /> : s.tool === 'edge' ? <EdgePanel /> : s.tool === 'text' ? <TextPanel /> : s.tool === 'hollow' ? <HollowPanel /> : s.tool === 'measure' ? <MeasurePanel /> : s.tool === 'smooth' ? <SmoothPanel /> : s.tool === 'layers' ? <LayersPanel /> : !o && s.tool !== 'paint' && s.tool !== 'flat' ? <p className="text-dim">Select a part on the plate first.</p>
         : one && s.tool === 'move' ? <PartMove {...one} /> : one && s.tool === 'rotate' ? <PartTurn {...one} /> : one && s.tool === 'scale' ? <PartScale {...one} />
         : s.tool === 'move' ? <MovePanel o={o} many={sel.length > 1} />
           : s.tool === 'rotate' ? <RotatePanel o={o} />
@@ -413,6 +415,7 @@ function Details({ o, p }: { o: SceneObject; p: ScenePart | null }) {
       {!piece && <Line label="Print all in" id="allslot"><Select id="allslot" className="w-[118px]" value={o.parts.every((q) => q.slot === o.parts[0].slot) ? String(o.parts[0].slot) : ''} options={[...(o.parts.every((q) => q.slot === o.parts[0].slot) ? [] : [['', 'Own filaments'] as const]), ...fil.map((f, i) => [String(i), `T${i} ${f.material}`] as const)]} onChange={(v) => { if (v) setPartSlot(o.id, null, Number(v)); }} /></Line>}
       {o.test && <BestStep o={o} />}
       <HollowEntry o={o} p={p} />
+      <SmoothEntry o={o} p={p} />
       <OwnSettings key={`own ${(p ?? o).id}`} o={o} p={p} />
       {(!p || o.parts.length === 1) && <Heights key={`high ${o.id}`} o={o} />}
       <Lighter key={`light ${(p ?? o).id}`} o={o} p={p} />

@@ -9,7 +9,8 @@
 import {
   areaOf, closing, diff, EdgeIndex, ExPoly, flat, inter, offset, opening, Path, pathLength, Paths, Pt, SCALE, simplifyAll, toExPolys, U, union,
 } from './geom';
-import { coarse, gapLayers, LayerGrid, SlicedObject } from './regions';
+import type { LayerGrid } from './heights';
+import { coarse, gapLayers, SlicedObject } from './regions';
 import { Process } from './settings';
 
 export interface SupportLayer {

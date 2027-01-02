@@ -3,7 +3,8 @@ import { areaOf, boxOf, hashPaths, inter, Paths, SCALE, U, union } from './geom'
 import { generate, GenOutput, LayerEvent, limitsOf, Tune } from './generate';
 import { MeshStats } from './mesh';
 import { parseGcode, Preview } from './parse';
-import { coarse, computeSkins, computeWalls, LayerGrid, layerGrid, meshOf, moveObject, ObjectInput, Skin, skinInputs, sliceObject, SlicedObject, wallJobs } from './regions';
+import { LayerGrid, layerGrid } from './heights';
+import { coarse, computeSkins, computeWalls, meshOf, moveObject, ObjectInput, Skin, skinInputs, sliceObject, SlicedObject, wallJobs } from './regions';
 import { AnyRound, skinRound, wallRound } from './share';
 import type { WallSet } from './walls';
 import { Filament, Printer, Process } from './settings';
@@ -14,6 +15,8 @@ export interface SliceJob {
   printer: Printer; filaments: Filament[]; process: Process;
   thumbnails?: { w: number; h: number; png: string }[];
   events?: LayerEvent[]; tune?: Tune[];
+  /** layer heights drawn by hand, see heights.ts */
+  heights?: number[] | null;
   stamp: string;
 }
 export interface SliceReport {
@@ -68,7 +71,7 @@ function* slicing(job: SliceJob, progress: Progress, shared: boolean): Generator
   let maxZ = 0;
   for (const m of meshes.flat()) for (let i = 2; i < m.verts.length; i += 3) if (m.verts[i] > maxZ) maxZ = m.verts[i];
   s1.end();
-  const grid: LayerGrid = layerGrid(maxZ, P, meshes.flat(), job.objects.flatMap((o) => o.bands ?? []));
+  const grid: LayerGrid = layerGrid(maxZ, P, meshes.flat(), job.objects.flatMap((o) => o.bands ?? []), P.vase ? null : job.heights);
   if (!grid.count) throw new Error('Nothing to slice: the model is thinner than half a layer.');
 
   const s2 = stage('Cutting layers', 'slice');

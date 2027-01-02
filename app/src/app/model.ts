@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { SolidJob, SolidResult } from '../engine/solid';
 import type { SolidReply } from '../engine/solid.worker';
-import { geos, register, uid } from './geometry';
+import { geos, register, Soft, uid } from './geometry';
 import { skinOf } from './paint';
 import type { TextConfig } from '../geometry/textBuilder';
 import { moveText, scaleText, seatOf } from './textframe';
@@ -59,7 +59,7 @@ export function bodyOf(o: SceneObject, p: ScenePart): Body {
   return { positions: q, paint: p.paint };
 }
 
-export interface NewPart extends Body { id?: string; name: string; slot: number; own?: ScenePart['own'] }
+export interface NewPart extends Body { id?: string; name: string; slot: number; own?: ScenePart['own']; /** how it is shaded; left out = as before if the shape is the same */ soft?: Soft }
 /** Is the text cut into this part still what it was cut from? Paint added later belongs to the finished surface. */
 export const fresh = (p: ScenePart): boolean => !!p.bare && !p.cuts && p.paint === p.bare.with;
 export const bareBody = (o: SceneObject, p: ScenePart, b: Bare): Body => bodyOf(o, { ...p, geo: b.geo, paint: b.paint, cuts: b.cuts });
@@ -96,7 +96,8 @@ export function rebuilt(o: SceneObject, parts: NewPart[], place: Partial<SceneOb
     if (!still) { q = new Float32Array(p.positions.length); for (let i = 0; i < q.length; i += 3) { q[i] = p.positions[i] - m.x; q[i + 1] = p.positions[i + 1] - m.y; q[i + 2] = p.positions[i + 2] - m.z; } }
     const bare = p.id ? kept.bare.get(p.id) : undefined, was = o.parts.find((w) => w.id === p.id), by = still ? [0, 0, 0] : [-m.x, -m.y, -m.z];
     const sup = p.sup ? scaledSup(p.sup, [1, 1, 1], by) : was?.sup && scaledSup(was.sup, o.scale, by);
-    return { id: p.id ?? uid('p'), name: p.name, geo: register(q), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: was?.hidden, words: was?.words, sup, own: p.own ?? was?.own, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
+    const soft = p.soft ?? (was && p.positions === bodyOf(o, was).positions ? geos.get(was.geo)?.soft : undefined);
+    return { id: p.id ?? uid('p'), name: p.name, geo: register(q, undefined, soft), slot: p.slot, paint: p.paint, text: kept.own.get(p.id ?? ''), hidden: was?.hidden, words: was?.words, sup, own: p.own ?? was?.own, bare: bare && { geo: register(bare.positions.map((x, i) => x - [m.x, m.y, m.z][i % 3])), paint: bare.paint, with: p.paint } };
   });
   const base = { ...o, ...place }, shift = still ? new THREE.Vector3() : m.clone().applyQuaternion(new THREE.Quaternion(...base.quat));
   return { ...base, sample: undefined, scale: [1, 1, 1], parts: made, texts: kept.texts.length ? kept.texts.map((c) => moveText(c, [-m.x, -m.y, -m.z])) : undefined, pos: [base.pos[0] + shift.x, base.pos[1] + shift.y, base.pos[2] + shift.z] };
@@ -110,8 +111,8 @@ export function commitObject(objId: string, parts: NewPart[]): { o: SceneObject;
   return { o: m, lift: m.pos[2] - n.pos[2] };
 }
 /** Replace one part of an object (other parts are carried over, with the scale applied). `lift` is how far "keep on bed" raised or lowered it. */
-export function commitPart(objId: string, partId: string, body: Body, extra: NewPart[] = []): { o: SceneObject; lift: number } | null {
+export function commitPart(objId: string, partId: string, body: Body, extra: NewPart[] = [], soft?: Soft): { o: SceneObject; lift: number } | null {
   const s = get(), o = s.objects.find((q) => q.id === objId);
   if (!o) return null;
-  return commitObject(objId, [...o.parts.map((p) => ({ ...(p.id === partId ? body : bodyOf(o, p)), id: p.id, name: p.name, slot: p.slot })), ...extra]);
+  return commitObject(objId, [...o.parts.map((p) => ({ ...(p.id === partId ? body : bodyOf(o, p)), id: p.id, name: p.name, slot: p.slot, soft: p.id === partId ? soft : undefined })), ...extra]);
 }
