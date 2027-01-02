@@ -15,7 +15,6 @@ import { MeshBVH } from 'three-mesh-bvh';
 import type { ExPoly } from '../engine/geom';
 import type { Tool } from '../engine/solid';
 import { allFonts, fontNow, fontsNamed, loadFont } from '../fonts/fontRegistry';
-import { sheets } from '../fonts/glyphSheet';
 import { Reading, readText, Shape, Sheet, sheetOf } from '../geometry/readText';
 import { boundsOf, bridged, draped, eraseRelief, findRelief, Ground, hasIslands, isClosed, lineOf, missing, moved, outlineOf, placement, Relief, strokeOf, TextConfig, textMesh, wrapped, EMBED } from '../geometry/textBuilder';
 import { cross, faceAt, unit, V3 } from './face';
@@ -329,13 +328,15 @@ export const live = (o: SceneObject, c: TextConfig): boolean => { const h = o.pa
 
 export interface Target { o: SceneObject; p: ScenePart; T: Topo; tri: number; at: V3; /** direction of writing as seen by the person */ right: V3; /** corners of the dragged box, on the surface */ box?: V3[] }
 /** Wipe old lettering off and open a text of the same size in its place. False if there is none. */
-export async function replaceAt(q: Target, known = lettersAt(q)): Promise<boolean> {
+export async function replaceAt(q: Target, known: Letters | null = lettersAt(q)): Promise<boolean> {
+  const wait = lettersWait();
+  if (wait) { await wait; known = await lettersSoon(q); }
   typing.settle?.();
   const s = get(), undo: Snap = { objects: s.objects, selected: s.selected }, r = known?.loose ? null : findRelief(q.T, q.tri, q.at, q.right, q.box);
   if (r) { const b = eraseRelief(q.T, r, bodyOf(q.o, q.p).paint); start(q, { ...q.p, ...skin(b) }, r, undo, [], null, known?.reading); return true; }
   if (loosePart(q, undo, known?.reading)) return true;
   const whole = await fused(q);
-  if (whole) { const f = findRelief(whole.T, whole.tri, whole.at, q.right, q.box); if (f) { start({ ...q, o: whole.o }, { ...whole.p, ...skin(eraseRelief(whole.T, f, bodyOf(whole.o, whole.p).paint)) }, f, undo, [], null, read(reliefShape(whole.T, f), f.frame, q.right)); return true; } }
+  if (whole) { const f = findRelief(whole.T, whole.tri, whole.at, q.right, q.box); if (f) { const look = (): Reading | null => read(reliefShape(whole.T, f), f.frame, q.right); let seen = look(); for (let i = 0, w = lettersWait(); w && i < 12; i++, w = lettersWait()) { await w; seen = look(); } start({ ...q, o: whole.o }, { ...whole.p, ...skin(eraseRelief(whole.T, f, bodyOf(whole.o, whole.p).paint)) }, f, undo, [], null, seen); return true; } }
   return q.box ? patch(q, undo) : false;
 }
 /** Letters that were only pushed into the part as loose shells, melted together with it. Null if it is one piece already. */
@@ -403,10 +404,30 @@ function looseLetters(q: Target): Loose | null {
 /** Above SAME the font covers the old letters as well as its own would; under POOR the words are a guess. */
 const SAME = 0.9, POOR = 0.62;
 const own = new Map<string, Sheet>();
+/**
+ * The pictures of all letters and the font files are only fetched when somebody has writing read.
+ * Until then a reading is unfinished: `short` names what it lacked, lettersWait() gets it.
+ */
+let alphabet: (() => Sheet[]) | null = null;
+const short = new Set<string>(), gone = new Set<string>(), BOOK = '';
+const nowFont: typeof fontNow = (id) => { const f = fontNow(id); if (!f && !gone.has(id)) short.add(id); return f; };
+export const openBook = (): Promise<void> => import('../fonts/glyphSheet').then((m) => { alphabet = m.sheets; });
+/** Null if the last reading had all it needed, else a promise for the rest. */
+export function lettersWait(): Promise<unknown> | null {
+  if (!short.size) return null;
+  const l = [...short]; short.clear();
+  return Promise.all(l.map((id) => (id === BOOK ? openBook() : loadFont(id).then(() => undefined)).catch(() => { gone.add(id); setTimeout(() => gone.delete(id), 20000); })));
+}
+/** lettersAt() that fetches what it lacks. */
+export async function lettersSoon(q: Target, quick = false): Promise<Letters | null> {
+  for (let i = 0; i < 12; i++) { const l = lettersAt(q, quick), w = lettersWait(); if (!w) return l; await w; }
+  return lettersAt(q, quick);
+}
 /** Your own fonts first: if one of them fits, it is the one. */
 function library(): Sheet[] {
   const mine = allFonts().filter((e) => e.category === 'mine').flatMap((e) => { const f = fontNow(e.id); if (!f) return []; let q = own.get(e.id); if (!q) own.set(e.id, (q = sheetOf(e.id, f))); return [q]; });
-  return [...mine, ...sheets()];
+  if (!alphabet && !gone.has(BOOK)) short.add(BOOK);
+  return [...mine, ...(alphabet?.() ?? [])];
 }
 function read(shape: Shape, frame: number[], right: V3, words?: ScenePart['words'], patience?: number): Reading | null {
   const x = axis(frame, 0), y = axis(frame, 1), d = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], seen = Math.atan2(d(right, y), d(right, x)), turns = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
@@ -414,7 +435,7 @@ function read(shape: Shape, frame: number[], right: V3, words?: ScenePart['words
   // Writing mostly runs along the sides of the model; the tightest box around it is the second guess. As the person sees it comes first.
   const n = axis(frame, 2), side: V3 = Math.abs(n[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0], a0 = Math.atan2(d(side, y), d(side, x)), order = (l: number[]): number[] => l.sort((a, b) => off(a) - off(b)), A = order(turns.map((t) => t + a0)), B = order(turns.slice()), far = Math.abs(Math.atan2(Math.sin(4 * a0), Math.cos(4 * a0))) / 4 > 0.004;
   const angles = far ? [A[0], B[0], A[1], A[2], A[3], B[1], B[2], B[3]] : A;
-  return readText(shape, angles, library(), fontNow, words && { text: words.text, fonts: fontsNamed(words.font, words.bold) }, patience);
+  return readText(shape, angles, library(), nowFont, words && { text: words.text, fonts: fontsNamed(words.font, words.bold) }, patience);
 }
 const turnedFrame = (m: number[], r: Reading): number[] => { const c = Math.cos(r.angle), s = Math.sin(r.angle), x = axis(m, 0), y = axis(m, 1); return frameFrom([0, 1, 2].map((k) => x[k] * c + y[k] * s) as V3, [0, 1, 2].map((k) => y[k] * c - x[k] * s) as V3, axis(m, 2), point(m, r.x, r.y, 0)); };
 /** Triangles that look out of the surface, laid flat in the text plane. */
@@ -439,6 +460,7 @@ export interface Letters { /** a part of its own, not a shape in the surface */ 
 let lately: { key: string; tris: number; geo: string; all: string; patient: boolean; l: Letters } | null = null;
 /** What is written at a tapped spot or in a dragged box. Null if nothing there stands out or is cut in. `quick` gives up early, for a look in passing. */
 export function lettersAt(q: Target, quick = false): Letters | null {
+  short.clear();
   if (q.T.n > 400000) return null;
   const all = q.o.parts.map((p) => p.geo).join(), key = q.box ? q.box.flat().map((v) => v.toFixed(1)).join() : `${q.p.id}`;
   if (lately && lately.key === key && lately.all === all && (lately.tris === q.tri || q.box) && (lately.patient || quick)) return lately.l;
@@ -454,7 +476,7 @@ export function lettersAt(q: Target, quick = false): Letters | null {
     if (!l || n.sure) l = n;
   }
   if (!l) return null;
-  lately = { key, tris: q.tri, geo: q.p.geo, all, patient: !quick || (l.reading?.score ?? 0) > 0.95, l };
+  if (!short.size) lately = { key, tris: q.tri, geo: q.p.geo, all, patient: !quick || (l.reading?.score ?? 0) > 0.95, l };
   return l;
 }
 

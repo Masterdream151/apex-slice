@@ -3,7 +3,9 @@ import { areaOf, boxOf, hashPaths, inter, Paths, SCALE, U, union } from './geom'
 import { generate, GenOutput, LayerEvent, limitsOf, Tune } from './generate';
 import { MeshStats } from './mesh';
 import { parseGcode, Preview } from './parse';
-import { coarse, computeSkins, computeWalls, LayerGrid, layerGrid, meshOf, moveObject, ObjectInput, sliceObject, SlicedObject } from './regions';
+import { coarse, computeSkins, computeWalls, LayerGrid, layerGrid, meshOf, moveObject, ObjectInput, Skin, skinInputs, sliceObject, SlicedObject, wallJobs } from './regions';
+import { AnyRound, skinRound, wallRound } from './share';
+import type { WallSet } from './walls';
 import { Filament, Printer, Process } from './settings';
 import { buildSupports, SupportLayer } from './supports';
 
@@ -27,7 +29,19 @@ export type Progress = (stage: string, fraction: number) => void;
 /** Share of the progress bar each stage gets, measured on typical prints. */
 const STAGES = { mesh: 0.05, slice: 0.08, walls: 0.3, skins: 0.07, supports: 0.12, gcode: 0.3, parse: 0.08 } as const;
 
+/** Slice in this thread alone. */
 export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
+  const g = slicing(job, progress, false);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+/** Slice with help: `share` does a round of work on all threads there are and resolves with the results in order. */
+export async function runSliceShared(job: SliceJob, progress: Progress, share: (r: AnyRound, at: (f: number) => void) => Promise<unknown[]>): Promise<SliceOutput> {
+  const g = slicing(job, progress, true);
+  let got: unknown[] | undefined;
+  for (;;) { const r = g.next(got as never); if (r.done) return r.value; got = await share(r.value.round, r.value.at); }
+}
+interface Ask { round: AnyRound; at: (f: number) => void }
+function* slicing(job: SliceJob, progress: Progress, shared: boolean): Generator<Ask, SliceOutput, unknown[]> {
   const { printer: M, filaments: F } = job;
   // A vase is a single wall: everything that would interrupt it is switched off.
   const P: Process = job.process.vase ? { ...job.process, wallCount: 1, topLayers: 0, infillDensity: 0, support: false, interfaceShells: false, ironing: 'off', fuzzy: 'off', adaptive: false } : job.process;
@@ -63,11 +77,18 @@ export function runSlice(job: SliceJob, progress: Progress): SliceOutput {
   if (!first.some((o) => o.layers.some((l) => l.outline.length))) throw new Error('No printable cross-sections found in this model.');
 
   const s3 = stage('Laying walls', 'walls');
-  first.forEach((o, i) => computeWalls(o, P, M.nozzle, (f) => s3.at((i + f) / first.length)));
+  if (shared) {
+    const jobs = first.map((o) => wallJobs(o, P, M.nozzle)), made = (yield { round: wallRound(jobs.flat()) as AnyRound, at: s3.at }) as WallSet[];
+    let k = 0;
+    first.forEach((o) => computeWalls(o, P, M.nozzle, () => undefined, () => made[k++]));
+  } else first.forEach((o, i) => computeWalls(o, P, M.nozzle, (f) => s3.at((i + f) / first.length)));
   s3.end();
 
   const s4 = stage('Finding top and bottom skins', 'skins');
-  first.forEach((o, i) => computeSkins(o, P, grid, (f) => s4.at((i + f) / first.length)));
+  if (shared) for (const [i, o] of first.entries()) {
+    const { islands, inputs } = skinInputs(o, P, grid), made = (yield { round: skinRound(inputs, o.sets, P, [U(M.bedX / 2), U(M.bedY / 2)]) as AnyRound, at: (f) => s4.at((i + f) / first.length) }) as Skin[];
+    made.forEach((m, k) => Object.assign(islands[k], m));
+  } else first.forEach((o, i) => computeSkins(o, P, grid, (f) => s4.at((i + f) / first.length)));
   s4.end();
   const objs: SlicedObject[] = job.objects.map((o, i) => {
     const base = first[uniq.indexOf(job.objects[src[i]])];

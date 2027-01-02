@@ -4,11 +4,12 @@
  * The floating bar itself is a React component; this class keeps it next to the text, draws the
  * selection box, and turns taps and drags into calls of app/text.ts.
  */
+import { fontOf, loadFont } from '../fonts/fontRegistry';
 import * as THREE from 'three';
 import { flushSync } from 'react-dom';
 import { hooks } from '../app/slicer';
 import { faceAt, V3 } from '../app/face';
-import { finishText, lettersAt, moveTextTo, newText, openText, replaceAt, Target, wrapText } from '../app/text';
+import { finishText, lettersAt, lettersWait, openBook, moveTextTo, newText, openText, replaceAt, Target, wrapText } from '../app/text';
 import { get, set, State, toast } from '../app/store';
 import { axis, frameFrom, local, point } from '../app/textframe';
 import { frameOf } from '../engine/solid';
@@ -32,7 +33,7 @@ export class TextTool implements Tool3D {
     document.body.append(this.band);
   }
   dispose(): void { this.band.remove(); }
-  enter(): void { warmUp(); }
+  enter(): void { warmUp(); void openBook().catch(() => undefined); void loadFont(fontOf('').id).catch(() => undefined); }
   leave(): void { void finishText(); this.box.hide(); this.hint.hide(); this.seen = null; this.band.style.display = 'none'; this.v.canvas.style.cursor = ''; this.v.label(null); }
 
   /* ---- picking ------------------------------------------------------------- */
@@ -53,6 +54,8 @@ export class TextTool implements Tool3D {
     if (q) flushSync(() => { void replaceAt(q).then((found) => { if (!found && !quiet) toast(q.box ? 'There is no raised or sunk lettering in that box.' : 'No separate letters found here. Drag a box around the old text instead.', 'info', 5000); }); ok = !!get().text; });
     return ok;
   }
+  /** Do it again once fonts that were missing have arrived, unless something else has begun by then. */
+  private after(f: () => void): boolean { const w = lettersWait(), o = get().objects; if (!w) return false; void w.then(() => { const s = get(); if (s.tool === 'text' && s.objects === o && !s.text && s.busy === null) f(); }); return true; }
   tap(hit: THREE.Intersection | null, e?: PointerEvent): void {
     if (get().busy !== null) return;
     this.hint.hide(); this.seen = null;
@@ -65,9 +68,11 @@ export class TextTool implements Tool3D {
     const s = hit && spotOf(hit);
     if (!s) return;
     let q = targetAt(s, this.v.cam);
-    if (e && !lettersAt(q)?.sure) { // between two letters, or just beside one
+    const here = lettersAt(q)?.sure, again = (): void => this.tap(hit, e);
+    if (this.after(again)) return;
+    if (e && !here) { // between two letters, or just beside one
       const far = e.pointerType === 'touch' ? 16 : 8, near = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map(([x, y]) => this.v.pickAt(e.clientX + x * far, e.clientY + y * far));
-      for (const h of near) { const n = h && spotOf(h); if (!n || (n.p.id === s.p.id && n.T.flat[n.tri] === s.T.flat[s.tri])) continue; const t = targetAt(n, this.v.cam); if (lettersAt(t)?.sure) { q = t; break; } }
+      for (const h of near) { const n = h && spotOf(h); if (!n || (n.p.id === s.p.id && n.T.flat[n.tri] === s.T.flat[s.tri])) continue; const t = targetAt(n, this.v.cam), sure = lettersAt(t)?.sure; if (this.after(again)) return; if (sure) { q = t; break; } }
     }
     if (lettersAt(q)?.sure) { this.replace(q); return; } // writing that came with the model opens with its own words and font
     flushSync(() => newText(s.o, s.p, s.T, s.tri, this.plane(s)));
@@ -172,7 +177,12 @@ export class TextTool implements Tool3D {
     if (Math.hypot(w.x1 - w.x, w.y1 - w.y) < 6) { this.tap(w.hit); return; }
     const b = [Math.min(w.x, w.x1), Math.min(w.y, w.y1), Math.max(w.x, w.x1), Math.max(w.y, w.y1)] as const, q = targetIn(...b, (x, y) => this.v.pickAt(x, y), (x, y) => this.v.rayAt(x, y), this.v.cam);
     if (get().textWipe) { this.replace(q); return; }
-    if (q && q.T.n < 250000 && lettersAt(q)?.sure) { this.replace(q); return; } // a box around words that are there already edits them
+    this.boxed(q, b);
+  }
+  private boxed(q: Target | null, b: readonly [number, number, number, number]): void {
+    const sure = q && q.T.n < 250000 && lettersAt(q)?.sure;
+    if (sure !== null && this.after(() => this.boxed(q, b))) return;
+    if (sure) { this.replace(q); return; } // a box around words that are there already edits them
     if (!this.wrap(...b)) toast('There is nothing under that box. Draw it over the item.', 'info', 4000);
   }
   /** Lay a new text over what the box covers, facing the person. */

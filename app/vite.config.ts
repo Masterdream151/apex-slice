@@ -18,7 +18,18 @@ const embedKernel = (): Plugin => ({
 
 // `vite build` produces one self-contained index.html: the workers, the kernel, fonts and the
 // sample meshes are inlined, so the file also works offline when opened with a double-click.
-export default defineConfig({
+// `vite build --mode site` makes the same program for apexslice.com as a small page with files next
+// to it: fonts, the modelling kernel and the sample boat are then fetched when they are needed.
+const apart = (): Plugin => ({
+  name: 'files-apart', enforce: 'pre',
+  async resolveId(id, from) { if (!id.endsWith('.woff?inline')) return null; return this.resolve(id.replace('?inline', '?url'), from, { skipSelf: true }); },
+});
+export default defineConfig(({ mode }) => mode === 'site' ? {
+  base: './',
+  plugins: [react(), tailwindcss(), apart()],
+  worker: { format: 'iife', plugins: () => [embedKernel()] },
+  build: { outDir: 'dist-site', target: 'es2022', assetsInlineLimit: 0, chunkSizeWarningLimit: 20_000, rolldownOptions: { output: { entryFileNames: 'assets/apexslice-[hash].js', chunkFileNames: 'assets/apexslice-[name]-[hash].js', assetFileNames: 'assets/[name]-[hash][extname]' } } },
+} : {
   base: './',
   plugins: [react(), tailwindcss(), viteSingleFile({ removeViteModuleLoader: true })],
   // A classic (not module) worker: browsers refuse module workers on pages opened straight from disk.

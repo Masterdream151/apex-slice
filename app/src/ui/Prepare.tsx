@@ -1,5 +1,5 @@
 /** Overlays of the Prepare view: tool rail, tool settings, plate contents. */
-import { lettersAt, live, openText } from '../app/text';
+import { lettersSoon, live, openText } from '../app/text';
 import { fontOf } from '../fonts/fontRegistry';
 import { hooks } from '../app/slicer';
 import { ArrowDownToLine, Blend, Box, Brush, Check, ChevronDown, ChevronRight, Copy, Combine, Download, Ellipsis, Eraser, Eye, EyeOff, FlipHorizontal2, Grid2x2, Layers2, Link2, Move, PaintBucket, Redo2, RotateCcw, Rotate3d, Ruler, Scaling, Scissors, Shapes, Split, SquareRoundCorner, SquaresSubtract, Trash2, TriangleAlert, Type, WandSparkles, Undo2, UnfoldVertical, Unlink2 } from 'lucide-react';
@@ -444,11 +444,12 @@ function Writing({ o, p }: { o: SceneObject; p: ScenePart }) {
     const c = p.text ? o.texts?.find((t) => t.id === p.text) : undefined;
     if (c && live(o, c)) { setL({ text: c.text, font: fontOf(c.fontId).name, open: () => openText(o, c, { from: 'edit' }) }); return; }
     if ((geos.get(p.geo)?.tris ?? 1e9) > 25e4) return;
-    const t = setTimeout(() => { // once the click itself has been answered
-      const q = hooks.letters?.(o, p), r = q && lettersAt(q, true);
-      if (q && r?.sure) setL({ text: r.reading!.text, font: fontOf(r.reading!.fontId).name, open: () => hooks.rewrite?.(q) });
+    let on = true;
+    const t = setTimeout(async () => { // once the click itself has been answered
+      const q = hooks.letters?.(o, p), r = q && await lettersSoon(q, true);
+      if (on && q && r?.sure) setL({ text: r.reading!.text, font: fontOf(r.reading!.fontId).name, open: () => hooks.rewrite?.(q) });
     }, 90);
-    return () => clearTimeout(t);
+    return () => { on = false; clearTimeout(t); };
   }, [o, p, clicks]);
   if (!l) return null;
   return (

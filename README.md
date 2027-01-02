@@ -8,7 +8,7 @@ Questions, bugs or ideas: **support@apexslice.com**
 
 ## Run it
 
-The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: a small `index.html` and the finished program in `assets/`. They are separate so that chat apps can read the link preview. `npm run build` also makes a single-file version, `app/dist/index.html`, that works offline with a double-click. The source code is in `app/`.
+The site is at **https://apexslice.com/**. GitHub Pages serves the top folder of `main`: a small `index.html`, and in `assets/` the program cut into files. Fonts, the modelling kernel and the sample boat are fetched when they are needed, so the page starts quickly. `npm run build` also makes a single-file version with everything in it.
 
 To change the code (Node 20.19 or newer):
 
@@ -220,3 +220,7 @@ E = (segmentLength × lineWidth × layerHeight) / (π × (filamentDiameter / 2)�
 ## Third-party parts
 
 React, three.js, three-mesh-bvh, zustand, fflate, Tailwind CSS and Vite (MIT); lucide and delaunator (ISC); clipper2-ts, a port of Clipper2 (BSL-1.0); Manifold and the Roboto Slab font (Apache-2.0); the fonts Barlow, IBM Plex Mono, Fredoka, Pacifico and Allerta Stencil (OFL 1.1). The 3DBenchy model is by Creative Tools, released to the public domain under CC0.
+
+## Several threads
+
+Laying walls, finding top and bottom surfaces and drawing sparse infill are shared among the processor's cores (`src/engine/share.ts`, `pool.ts`). `test/share.ts` checks that the G-code is byte for byte the same as with one thread.

@@ -22,7 +22,7 @@ import { DetailTool } from './detailtool';
 import { EdgeTool } from './edgetool';
 import { FaceTool, PartMesh, spotOf, Tool3D, View } from './facetool';
 import { targetAt } from '../hooks/useTextSelection';
-import { lettersAt, type Target } from '../app/text';
+import { lettersAt, lettersSoon, lettersWait, type Target } from '../app/text';
 import { facetMesh, hullFacets } from './flat';
 import { PlaneTool } from './planetool';
 import { TextTool } from './texttool';
@@ -711,7 +711,9 @@ export class Stage implements View {
     set((s) => ({ clicks: s.clicks + 1 }));
     if (!twice || get().tool !== 'move' || get().busy !== null) return;
     const o = get().objects.find((q) => q.id === id), t = o && p && (geos.get(p.geo)?.tris ?? 0) < 3e5 ? this.spotOn(o, p) : null;
-    if (t && lettersAt(t)?.sure) this.text.rewrite(t, true);
+    if (!t) return;
+    const l = lettersAt(t), wait = lettersWait(), all = get().objects;
+    if (!wait) { if (l?.sure) this.text.rewrite(t, true); } else void wait.then(() => lettersSoon(t)).then((r) => { if (r?.sure && get().objects === all && get().tool === 'move') this.text.rewrite(t, true); });
   }
   /** A click picks the piece that was hit; an object of one piece is picked as a whole. */
   private select(id: string, piece: string | null): void {

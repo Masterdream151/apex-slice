@@ -1,5 +1,4 @@
 /** simplify.ts: the command that makes an object or piece lighter. */
-import { lighter } from '../engine/lighter';
 import { bodyOf, busy, commitObject, NewPart } from './model';
 import { SceneObject, ScenePart, toast } from './store';
 
@@ -7,7 +6,7 @@ export async function simplifyPart(o: SceneObject, p: ScenePart | null, error: n
   let before = 0, after = 0;
   const parts = await busy('Making it lighter', async () => {
     await new Promise((r) => setTimeout(r, 30));
-    const out: NewPart[] = [];
+    const out: NewPart[] = [], { lighter } = await import('../engine/lighter');
     for (const q of o.parts) {
       const b = bodyOf(o, q), base = { id: q.id, name: q.name, slot: q.slot };
       if ((p && p.id !== q.id) || q.hidden) { out.push({ ...b, ...base }); continue; }

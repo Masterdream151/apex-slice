@@ -6,6 +6,8 @@
  * (LayerBuf) because the fan and the minimum-layer-time slowdown need to know how long the
  * layer takes before its first line can be written.
  */
+import { Reader } from './codec';
+import { fillOptions } from './regions';
 import { VERSION } from './version';
 import { brimLoops, convexHull, earLoops, planTower, purgeRows, rectPath, skirtLoops, Tower } from './adhesion';
 import { Feat, FEATURES } from './features';
@@ -499,10 +501,8 @@ class GcodeWriter {
     const fast = first ? P.speedFirstInfill : 0;
     const fillAccel = first ? P.accelFirst : P.accelPrint;
     if (s.sparse.length && P.infillDensity > 0) {
-      const paths = sparseFill(offset(s.sparse, inset), {
-        pattern: P.infillPattern, density: P.infillDensity / 100, width: w, angle: rad(P.infillAngle), layer: i, z: U(inp.grid.mid[i]),
-        origin: { x: U(this.M.bedX / 2), y: U(this.M.bedY / 2) }, maxLink: U(P.infillAnchor),
-      });
+      const paths = s.fill ? new Reader(s.fill).paths() : sparseFill(offset(s.sparse, inset), fillOptions(P, w, i, U(inp.grid.mid[i]), [U(this.M.bedX / 2), U(this.M.bedY / 2)]));
+      s.fill = undefined; // drawn once, then no longer needed
       this.paths(orderPaths(paths, this.pos), w, { feat: Feat.Sparse, speed: fast || P.speedSparse, accel: fillAccel, flow: 1, slow: true }, comb);
     }
     if (s.narrow.length) beads(s.narrow, { ...inner, feat: Feat.Solid, speed: fast || P.speedSolid });
@@ -963,8 +963,8 @@ class GcodeWriter {
     }
     if (M.layerGcode.trim()) o.push(expand(M.layerGcode, this.vars()));
 
-    let lx = NaN, ly = NaN, lz = this.fromZ;
-    const X = (u: number): string => num(u / SCALE, 3);
+    let lx = NaN, ly = NaN, lz = this.fromZ, atX = NaN, atY = NaN, oldX = '', oldY = '';
+    const X = coord;
     const E = (e: number): string => {
       if (!P.relativeE) { this.eAbs += e; return num(this.eAbs, 5); }
       // Carry the rounding remainder forward so thousands of tiny moves never drift.
@@ -978,9 +978,11 @@ class GcodeWriter {
       if (M.flavor === 'klipper') { if (A !== this.lastA) { this.lastA = A; o.push(`SET_VELOCITY_LIMIT ACCEL=${A}`); } } else if (!travel && A !== this.lastA) { this.lastA = A; o.push(`M204 P${A}`); }
     };
     const xy = (x: number, y: number): string => {
+      if (lx !== atX) { atX = lx; oldX = X(lx); }
+      if (ly !== atY) { atY = ly; oldY = X(ly); }
       const sx = X(x), sy = X(y);
-      const s = (sx !== X(lx) || Number.isNaN(lx) ? ` X${sx}` : '') + (sy !== X(ly) || Number.isNaN(ly) ? ` Y${sy}` : '');
-      lx = x; ly = y;
+      const s = (sx !== oldX || Number.isNaN(lx) ? ` X${sx}` : '') + (sy !== oldY || Number.isNaN(ly) ? ` Y${sy}` : '');
+      lx = atX = x; ly = atY = y; oldX = sx; oldY = sy;
       return s;
     };
     if (!Number.isNaN(this.from.x)) { lx = this.from.x; ly = this.from.y; }
@@ -1079,6 +1081,16 @@ export const limitsOf = (m: Printer): ConstructorParameters<typeof MotionModel>[
   speed: m.maxSpeed, speedZ: m.maxSpeedZ, accelZ: m.maxAccelZ, corner: m.cornerVelocity, cruiseRatio: m.flavor === 'klipper' ? m.minCruiseRatio : 0, speedE: m.maxSpeedE, accelE: m.maxAccelE,
 });
 /** Fixed-point without trailing zeros; G-code never contains exponents this way. */
+/** num(u / SCALE, 3), quicker: this is called for every corner in the file. */
+export function coord(u: number): string {
+  const t = u / 10, r = Math.round(t);
+  // Halves are rounded the way toFixed() sees them, and that depends on the last binary digit.
+  if (!(Math.abs(t) < 1e9) || Math.abs(Math.abs(t - Math.trunc(t)) - 0.5) < 1e-3) return num(u / SCALE, 3);
+  if (r === 0) return '0';
+  const a = r < 0 ? -r : r, q = Math.floor(a / 1000), f = a - q * 1000, sign = r < 0 ? '-' : '';
+  if (f === 0) return sign + q;
+  return sign + q + (f < 10 ? '.00' : f < 100 ? '.0' : '.') + (f % 100 === 0 ? f / 100 : f % 10 === 0 ? f / 10 : f);
+}
 export function num(v: number, d: number): string {
   const s = v.toFixed(d);
   if (d === 0) return s;

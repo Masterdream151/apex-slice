@@ -14,7 +14,10 @@ import {
 import { IndexedMesh, buildMesh, MeshStats } from './mesh';
 import { sliceMesh } from './slice';
 import { Process } from './settings';
-import { buildWalls, WallBead, WallSet } from './walls';
+import type { WallJob } from './share';
+import { Writer } from './codec';
+import { sparseFill, SparseOptions } from './infill';
+import { buildWalls, WallBead, WallParams, WallSet } from './walls';
 
 export interface PartInput {
   name: string;
@@ -129,6 +132,8 @@ export interface Island {
   top: Paths; bottom: Paths; bridge: Paths; solid: Paths; sparse: Paths;
   /** beads that finish solid pockets too narrow for zig-zag */
   narrow: WallBead[];
+  /** sparse filling drawn ahead of time, see codec.ts */
+  fill?: Float64Array;
 }
 export interface Region { slot: number; /** index into the object's `sets` */ set: number; area: Paths; islands: Island[] }
 export interface ObjLayer { outline: Paths; hash: number; regions: Region[] }
@@ -340,7 +345,14 @@ function paintedCaps(mesh: IndexedMesh, grid: LayerGrid, p: Process): Map<number
 /* Walls                                                                */
 /* ------------------------------------------------------------------ */
 
-export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProgress: (f: number) => void): void {
+/** Every outline that needs walls of its own, in the order computeWalls() comes to them. */
+export function wallJobs(o: SlicedObject, p: Process, nozzle: number): WallJob[] {
+  const jobs: WallJob[] = [];
+  computeWalls(o, p, nozzle, () => undefined, (poly, params) => { jobs.push({ poly, params }); return { loops: [], beads: [], inner: [] }; });
+  for (const L of o.layers) for (const r of L.regions) r.islands = [];
+  return jobs;
+}
+export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProgress: (f: number) => void, build: (poly: ExPoly, w: WallParams) => WallSet = buildWalls): void {
   const plate = p;
   let last: { hash: number; set: number; first: boolean; islands: Island[] }[] = [];
   o.layers.forEach((L, i) => {
@@ -355,7 +367,7 @@ export function computeWalls(o: SlicedObject, p: Process, nozzle: number, onProg
         const w0 = first ? p.firstLayerWidth : p.outerWidth, w1 = first ? p.firstLayerWidth : p.lineWidth;
         for (const poly of toExPolys(r.area)) {
           if (areaOf(flat(poly)) < 0.03 * SCALE * SCALE) continue;
-          const walls = buildWalls(poly, {
+          const walls = build(poly, {
             count: p.wallCount, wOuter: U(w0), wInner: U(w1), arachne: p.arachne,
             minFeature: U((p.minFeature / 100) * nozzle), minBead: U((p.minBead / 100) * nozzle), minGap: U(0.25 * nozzle),
           });
@@ -425,7 +437,14 @@ function coverageBy(outline: Paths[], hash: number[], span: number[], dir: 1 | -
 }
 
 
-export function computeSkins(o: SlicedObject, p: Process, grid: LayerGrid, onProgress: (f: number) => void): void {
+/** What surrounds an island: layers of cover above and below, and the outlines next to it. */
+export interface SkinAround { above: Paths | null; below: Paths | null; next: Paths; prev: Paths }
+export interface SkinInput { /** layer */ i: number; /** index into the object's settings */ set: number; /** middle of the layer, units */ z: number; inner: Paths; around: SkinAround }
+/** `fill`: the sparse filling, packed, where it could be drawn ahead of time. */
+export type Skin = Pick<Island, 'top' | 'bottom' | 'bridge' | 'solid' | 'sparse' | 'narrow' | 'fill'>;
+
+/** List every island that has an inside, with what surrounds it. Writing the skins back is up to the caller. */
+export function skinInputs(o: SlicedObject, p: Process, grid: LayerGrid): { islands: Island[]; inputs: SkinInput[] } {
   const n = o.layers.length;
   // With layers of different height a shell is as thick as it would be with the normal height.
   const spans = (count: number, dir: 1 | -1): number | number[] => (!p.adaptive || !count ? count : Array.from({ length: n }, (_, i) => {
@@ -435,7 +454,6 @@ export function computeSkins(o: SlicedObject, p: Process, grid: LayerGrid, onPro
     return s;
   }));
   const plate = p;
-  const w = U(p.infillWidth), grow = U(p.skinOverlap);
   const cover = (pick: (L: ObjLayer) => Paths, p: Process) => {
     const out = o.layers.map(pick), h = out.map(hashPaths), topSpan = spans(p.topLayers, 1), botSpan = spans(p.bottomLayers, -1);
     return {
@@ -451,66 +469,80 @@ export function computeSkins(o: SlicedObject, p: Process, grid: LayerGrid, onPro
     const slots = new Set(o.layers.flatMap((L) => L.regions.map((r) => r.slot)));
     if (slots.size > 1) for (const s of slots) o.sets.forEach((q, k) => bySlot.set(`${s} ${k}`, cover((L) => L.regions.filter((r) => r.slot === s).flatMap((r) => r.area), q)));
   }
-  const minSparse = p.minSparseArea * SCALE * SCALE;
-  for (let i = 0; i < n; i++) {
-    for (const r of o.layers[i].regions) {
-      const p = o.sets[r.set] ?? plate, whole = wholeOf(p), c = bySlot.get(`${r.slot} ${r.set}`) ?? whole;
-      for (const s of r.islands) {
-        const I = s.inner;
-        if (!I.length) continue;
-        const none: Paths = [];
-        // Anything not buried under `topLayers` layers (or above `bottomLayers`) is skin.
-        const upSkin = c.above[i] ? diff(I, c.above[i]!) : none;
-        const dnSkin = c.below[i] ? diff(I, c.below[i]!) : none;
-        let solid = upSkin.length || dnSkin.length ? opening(union(upSkin, dnSkin), w * 0.35) : none;
-        let sparse: Paths;
-        if (p.infillDensity >= 99.5) { solid = I; sparse = none; }
-        else {
-          if (solid.length) solid = inter(offset(solid, grow), I);
-          sparse = solid.length ? opening(diff(I, solid), w * 0.6) : I;
-          // Tiny sparse pockets hold almost no strands: print them solid.
-          if (sparse.length && minSparse > 0 && p.infillDensity > 0) {
-            const keep = toExPolys(sparse).filter((e) => areaOf(flat(e)) >= minSparse);
-            sparse = keep.flatMap(flat);
-          }
-          solid = sparse.length ? diff(I, sparse) : I;
-          if (!sparse.length && p.topLayers === 0 && p.bottomLayers === 0) solid = none;
-        }
-        const topNow = p.topLayers > 0 ? opening(diff(solid, c.next(i)), w * 0.3) : none;
-        s.top = topNow.length ? inter(offset(topNow, w * 0.6), solid) : none;
-        if (p.bottomLayers > 0) {
-          if (i === 0) s.bottom = solid;
-          else {
-            // Directly above air: printed as a bridge, extended onto the rim it hangs from.
-            const air = opening(diff(I, whole.prev(i)), w * 0.35);
-            if (air.length) s.bridge = inter(offset(air, U(1.2)), I);
-          }
-        }
-        if (s.bridge.length) { sparse = diff(sparse, s.bridge); s.top = diff(s.top, s.bridge); }
-        s.sparse = sparse;
-        let rest = solid;
-        if (s.top.length) rest = diff(rest, s.top);
-        if (s.bottom.length) rest = diff(rest, s.bottom);
-        if (s.bridge.length) rest = diff(rest, s.bridge);
-        rest = opening(rest, w * 0.2);
-        // Slim ribbons (typical on curved hulls) are finished with concentric beads:
-        // zig-zagging a 2 mm strip would only shake the printer.
-        if (rest.length) {
-          const wide = offset2(rest, -U(1.1), U(1.1));
-          const slim = wide.length ? opening(diff(rest, wide), w * 0.3) : rest;
-          rest = wide;
-          for (const ex of toExPolys(slim)) {
-            const ws = buildWalls(ex, { count: 12, wOuter: w, wInner: w, arachne: true, minFeature: U(0.12), minBead: U(0.3), minGap: U(0.12) });
-            for (const l of ws.loops) s.narrow.push({ pts: l.pts, w: l.ws ?? l.pts.map(() => l.w), closed: true, outer: false });
-            s.narrow.push(...ws.beads);
-          }
-        }
-        s.solid = rest;
-      }
-    }
-    if ((i & 7) === 0) onProgress(i / n);
+  const islands: Island[] = [], inputs: SkinInput[] = [];
+  for (let i = 0; i < n; i++) for (const r of o.layers[i].regions) {
+    const whole = wholeOf(o.sets[r.set] ?? plate), c = bySlot.get(`${r.slot} ${r.set}`) ?? whole, around: SkinAround = { above: c.above[i], below: c.below[i], next: c.next(i), prev: whole.prev(i) };
+    for (const s of r.islands) if (s.inner.length) { islands.push(s); inputs.push({ i, set: r.set, z: U(grid.mid[i]), inner: s.inner, around }); }
   }
+  return { islands, inputs };
 }
+export function computeSkins(o: SlicedObject, p: Process, grid: LayerGrid, onProgress: (f: number) => void): void {
+  const { islands, inputs } = skinInputs(o, p, grid);
+  inputs.forEach((q, k) => { Object.assign(islands[k], skinOfIsland(q, o.sets[q.set] ?? p, p)); if ((k & 7) === 0) onProgress(k / inputs.length); });
+}
+/** Split one island into top, bottom, bridge, solid and sparse areas. `plate`: settings widths are taken from. With `bed`, the sparse filling is drawn as well. */
+export function skinOfIsland({ i, z, inner: I, around: c }: SkinInput, p: Process, plate: Process, bed?: [number, number]): Skin {
+  const w = U(plate.infillWidth), grow = U(plate.skinOverlap), minSparse = plate.minSparseArea * SCALE * SCALE;
+  const s: Skin = { top: [], bottom: [], bridge: [], solid: [], sparse: [], narrow: [] };
+  const none: Paths = [];
+  // Anything not buried under `topLayers` layers (or above `bottomLayers`) is skin.
+  const upSkin = c.above ? diff(I, c.above) : none;
+  const dnSkin = c.below ? diff(I, c.below) : none;
+  let solid = upSkin.length || dnSkin.length ? opening(union(upSkin, dnSkin), w * 0.35) : none;
+  let sparse: Paths;
+  if (p.infillDensity >= 99.5) { solid = I; sparse = none; }
+  else {
+    if (solid.length) solid = inter(offset(solid, grow), I);
+    sparse = solid.length ? opening(diff(I, solid), w * 0.6) : I;
+    // Tiny sparse pockets hold almost no strands: print them solid.
+    if (sparse.length && minSparse > 0 && p.infillDensity > 0) {
+      const keep = toExPolys(sparse).filter((e) => areaOf(flat(e)) >= minSparse);
+      sparse = keep.flatMap(flat);
+    }
+    solid = sparse.length ? diff(I, sparse) : I;
+    if (!sparse.length && p.topLayers === 0 && p.bottomLayers === 0) solid = none;
+  }
+  const topNow = p.topLayers > 0 ? opening(diff(solid, c.next), w * 0.3) : none;
+  s.top = topNow.length ? inter(offset(topNow, w * 0.6), solid) : none;
+  if (p.bottomLayers > 0) {
+    if (i === 0) s.bottom = solid;
+    else {
+      // Directly above air: printed as a bridge, extended onto the rim it hangs from.
+      const air = opening(diff(I, c.prev), w * 0.35);
+      if (air.length) s.bridge = inter(offset(air, U(1.2)), I);
+    }
+  }
+  if (s.bridge.length) { sparse = diff(sparse, s.bridge); s.top = diff(s.top, s.bridge); }
+  s.sparse = sparse;
+  let rest = solid;
+  if (s.top.length) rest = diff(rest, s.top);
+  if (s.bottom.length) rest = diff(rest, s.bottom);
+  if (s.bridge.length) rest = diff(rest, s.bridge);
+  rest = opening(rest, w * 0.2);
+  // Slim ribbons (typical on curved hulls) are finished with concentric beads:
+  // zig-zagging a 2 mm strip would only shake the printer.
+  if (rest.length) {
+    const wide = offset2(rest, -U(1.1), U(1.1));
+    const slim = wide.length ? opening(diff(rest, wide), w * 0.3) : rest;
+    rest = wide;
+    for (const ex of toExPolys(slim)) {
+      const ws = buildWalls(ex, { count: 12, wOuter: w, wInner: w, arachne: true, minFeature: U(0.12), minBead: U(0.3), minGap: U(0.12) });
+      for (const l of ws.loops) s.narrow.push({ pts: l.pts, w: l.ws ?? l.pts.map(() => l.w), closed: true, outer: false });
+      s.narrow.push(...ws.beads);
+    }
+  }
+  s.solid = rest;
+  if (bed && s.sparse.length && p.infillDensity > 0) {
+    const fw = U(i ? p.infillWidth : p.firstLayerWidth), out = new Writer();
+    out.paths(sparseFill(offset(s.sparse, -fw / 2 + (fw * p.infillOverlap) / 100), fillOptions(p, fw, i, z, bed)));
+    s.fill = out.done();
+  }
+  return s;
+}
+/** The sparse pattern of a layer, tied to the middle of the bed. */
+export const fillOptions = (p: Process, width: number, layer: number, z: number, [x, y]: [number, number]): SparseOptions => ({
+  pattern: p.infillPattern, density: p.infillDensity / 100, width, angle: (p.infillAngle * Math.PI) / 180, layer, z, origin: { x, y }, maxLink: U(p.infillAnchor),
+});
 
 /** Copy a finished object to another spot on the plate. */
 export function moveObject(o: SlicedObject, dx: number, dy: number): SlicedObject {

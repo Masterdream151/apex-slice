@@ -7,7 +7,17 @@ import { marksOf } from './marks';
 import { skinOf } from './paint';
 import { get, isOutside, matrixOf, movesIn, Result, SceneObject, ScenePart, set, toast, typing } from './store';
 
-let worker: Worker | null = null;
+let worker: Worker | null = null, helpers: Worker[] = [];
+/** Threads besides the slicing one. Phones get fewer: every thread needs memory. */
+const HELPERS = Math.max(0, Math.min(matchMedia('(pointer: coarse)').matches ? 3 : 7, (navigator.hardwareConcurrency || 2) - 1));
+function stop(): void { worker?.terminate(); helpers.forEach((h) => h.terminate()); worker = null; helpers = []; }
+/** Helpers start with the first slice, not with the page. */
+function hire(): void {
+  if (helpers.length || !HELPERS) return;
+  const ports: MessagePort[] = [];
+  try { for (let i = 0; i < HELPERS; i++) { const c = new MessageChannel(), h = new SliceWorker(); h.onerror = (e) => e.preventDefault(); h.postMessage({ type: 'help', id: 0, port: c.port1 } satisfies WorkerRequest, [c.port1]); helpers.push(h); ports.push(c.port2); } } catch { /* as many as there are */ }
+  boot().postMessage({ type: 'helpers', id: 0, ports } satisfies WorkerRequest, ports);
+}
 let seq = 0;
 type Handler = (m: WorkerReply) => void;
 const waiting = new Map<number, Handler>();
@@ -20,7 +30,7 @@ function boot(): Worker {
     if (m.type === 'progress') { if (get().job) set({ job: { stage: m.stage, f: m.f } }); return; }
     waiting.get(m.id)?.(m); waiting.delete(m.id);
   };
-  worker.onerror = (e) => { for (const [id, h] of waiting) h({ type: 'error', id, message: e.message || 'The slicing thread stopped unexpectedly.' }); waiting.clear(); worker?.terminate(); worker = null; };
+  worker.onerror = (e) => { for (const [id, h] of waiting) h({ type: 'error', id, message: e.message || 'The slicing thread stopped unexpectedly.' }); waiting.clear(); stop(); };
   return worker;
 }
 const send = (m: WorkerRequest, h: Handler, t: Transferable[] = []): void => { waiting.set(m.id, h); boot().postMessage(m, t); };
@@ -42,6 +52,7 @@ export function slice(): void {
   const { printer, filaments, process } = s;
   const name = s.objects.length > 1 ? `${s.objects[0].name} +${s.objects.length - 1}` : s.objects[0].name;
   set({ job: { stage: 'Preparing', f: 0 } });
+  hire();
   // Clones share one position array, which lets the slicer compute them once.
   const soups = new Map<ReturnType<typeof skinOf>, Float32Array>();
   const soup = (p: ScenePart): Float32Array => { const k = skinOf(p); return soups.get(k) ?? soups.set(k, k.soup()).get(k)!; };
@@ -70,7 +81,7 @@ function show(r: Result): void {
 }
 export function cancelSlice(): void {
   if (!get().job) return;
-  worker?.terminate(); worker = null; waiting.clear();
+  stop(); waiting.clear();
   set({ job: null });
   toast('Slicing cancelled.');
 }

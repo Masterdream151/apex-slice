@@ -5,7 +5,6 @@
  * always 1 mm. Every finished step registers a new mesh; the old one stays for undo.
  */
 import * as THREE from 'three';
-import SolidWorker from '../engine/solid.worker?worker&inline';
 import type { SolidJob, SolidResult } from '../engine/solid';
 import type { SolidReply } from '../engine/solid.worker';
 import { geos, register, uid } from './geometry';
@@ -21,7 +20,10 @@ import { scaledSup } from './marks';
 let worker: Worker | null = null, serial = 0;
 const waiting = new Map<number, { ok: (r: SolidResult) => void; no: (e: Error) => void }>();
 /** Run one modelling step in the background. */
-export function solid(job: SolidJob): Promise<SolidResult> {
+/** The kernel is large, so it is fetched with the first step that needs it. */
+const kernel = (): Promise<{ default: new () => Worker }> => import('../engine/solid.worker?worker&inline');
+export async function solid(job: SolidJob): Promise<SolidResult> {
+  const { default: SolidWorker } = await kernel().catch(() => { throw new Error('The modelling tools could not be loaded. Check your connection and try again.'); });
   if (!worker) {
     worker = new SolidWorker();
     worker.onmessage = (e: MessageEvent<SolidReply>) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (e.data.result) w?.ok(e.data.result); else w?.no(new Error(e.data.error)); };
