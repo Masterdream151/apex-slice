@@ -189,6 +189,10 @@ export interface State {
   dim: boolean; showSeams: boolean; showRetracts: boolean; showCode: boolean; ghost: boolean;
 
   toasts: Toast[];
+  /** the search is open */
+  finding: boolean;
+  /** words in the search field of the settings */
+  find: string;
   /** the Report window is open; text = the message it is about */
   reporting: string | null;
 }
@@ -229,7 +233,7 @@ export const useApp = create<State>()(() => ({
   events: [], job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
   dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,
-  toasts: [], reporting: null,
+  toasts: [], reporting: null, finding: false, find: '',
   ...readSaved(),
 }));
 export const get = useApp.getState;

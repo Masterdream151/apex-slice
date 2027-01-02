@@ -1,9 +1,10 @@
 /** Right-hand parameter panel: presets on top, then sections generated from schema.ts. */
-import { BookOpen, ChevronDown, ChevronRight, Download, Info, MessageSquareWarning, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { BookOpen, ChevronDown, ChevronRight, Download, Info, MessageSquareWarning, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { deletePreset, exportProfile, importFiles, savePreset } from '../app/actions';
 import { fitSlots, get, patchFilament, patchPrinter, patchProcess, set, useApp } from '../app/store';
 import { FILAMENTS, Filament, Printer, PRINTERS, Process, PROCESSES } from '../engine/settings';
+import { useNews } from '../app/news';
 import { HELP } from '../app/report';
 import { BRAND_NAMES } from '../engine/brands';
 import { MAKERS } from '../engine/printers';
@@ -14,7 +15,8 @@ type Any = Record<string, unknown>;
 
 export function Sidebar({ phone, about }: { phone?: boolean; about?: () => void }) {
   const tab = useApp((s) => s.tab), basic = useApp((s) => s.basic);
-  const [q, setQ] = useState('');
+  const { fresh, see } = useNews(), q = useApp((s) => s.find), setQ = (find: string): void => set({ find });
+  useEffect(() => () => set({ find: '' }), []);
   return (
     <aside aria-label="Settings" className={cx('flex h-full min-h-0 flex-col bg-panel', !phone && 'border-l border-line')}>
       <div className="flex items-center gap-2 border-b border-line p-2.5">
@@ -37,6 +39,7 @@ export function Sidebar({ phone, about }: { phone?: boolean; about?: () => void 
         {about && (
           <div className="mx-3 mt-4 border-t border-line pt-3 [&>*]:flex [&>*]:h-11 [&>*]:w-full [&>*]:items-center [&>*]:gap-2 [&>*]:rounded-md [&>*]:px-2 [&>*]:text-dim hover:[&>*]:bg-raise hover:[&>*]:text-ink">
             <a href={HELP} target="_blank" rel="noopener"><BookOpen size={17} />How to use it</a>
+            <button type="button" onClick={see}><Sparkles size={17} />What's new{fresh && <span className="size-2 rounded-full bg-cyan" />}</button>
             <button type="button" onClick={() => set({ sidebar: false, reporting: '' })}><MessageSquareWarning size={17} />Report a problem</button>
             <button type="button" onClick={about}><Info size={17} />About ApexSlice</button>
           </div>

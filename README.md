@@ -78,13 +78,17 @@ A `.gcode` file from any slicer can be dropped in as well, to preview it. **Expo
 
 All of these take exact numbers as well as dragging, and all can be undone.
 
+### Search
+
+The magnifying glass at the top, or **/** on a keyboard, finds tools, settings, printers, filaments, shapes, the pieces on the plate and how-tos. Small typing mistakes are fine.
+
 ### Text
 
 **Edit.** Tap any text made here, in the Move or the Text tool. A bar opens beside it with everything selected, so the first key replaces the old words. Enter keeps the text, Esc puts the old one back, Shift Enter starts a new line, Backspace on an empty text deletes it. Drag the text to move it. The whole session is one undo step.
 
 **Write over any shape.** Choose **Draw a box**, turn the model the way you want to read the words and drag a box over it. The letters wrap onto every surface in the box, over edges, curves and several pieces, and read straight from where you were looking. Parts of letters over a hole or past the edge are left out.
 
-**Resize or turn a text.** Tap it to open it again. **Size** is a percentage of the size it had when you put it on, and the two **90°** buttons turn it left or right.
+**Resize or turn a text.** Tap it to open it again. **Size** is a percentage of the size it had when you put it on. Drag the round handle to turn it to any angle; it settles on every 45°. In one row below: the angle as a number, the two **90°** buttons, **Flip** (top to bottom) and **Reverse** (left to right, for stamps and molds).
 
 **Edit text that came with a model.** Tap the letters: the menu shows **Edit text** with the words and the font. Or tap them with the Text tool, or tap them twice. The bar opens with the same words, font, size, place and depth. In files from Bambu Studio, OrcaSlicer and PrusaSlicer the words and the font name are read from the file; everywhere else the letters are compared with all fonts here and with those you added. If tapping does not work, choose **Draw a box**, turn on **Remove old letters first** and drag a box around the words. Pressing Done without a change leaves the model as it was.
 

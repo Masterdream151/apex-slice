@@ -4,7 +4,7 @@ import { allPlates } from './plates';
 import { geos } from './geometry';
 import { get, onBad } from './store';
 
-export const SUPPORT = 'support@apexslice.com', HELP = 'https://apexslice.com/help/';
+export const SUPPORT = 'support@apexslice.com', HELP = 'https://apexslice.com/help/', NEWS = 'https://apexslice.com/whats-new/';
 const seen: string[] = [], began = Date.now();
 const note = (t: string): void => { const m = Math.round((Date.now() - began) / 60000), line = `${m} min in: ${t.replace(/\s+/g, ' ').slice(0, 220)}`; if (!seen.some((s) => s.endsWith(line.slice(line.indexOf(':'))))) seen.push(line); if (seen.length > 5) seen.shift(); };
 /** Remember the last few errors, in this tab only. */

@@ -1,4 +1,4 @@
-import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, MessageSquareWarning, PanelRightOpen, Save, Send as Plane, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, MessageSquareWarning, PanelRightOpen, Save, Search, Send as Plane, Shapes, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { marksOf } from '../app/marks';
 import { bodyOf, commitPart } from '../app/model';
 import { openSend, SendDialog } from './Send';
@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { addSample, addTest, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
 import { BASICS } from '../app/basics';
 import { HELP } from '../app/report';
+import { useNews } from '../app/news';
+import { VERSION } from '../engine/version';
+import { Find } from './Find';
 import { ReportDialog } from './Report';
 import { PlateRow } from './Extra';
 import { addBasic } from '../app/combine';
@@ -35,7 +38,7 @@ function useSize(): { phone: boolean; wide: boolean } {
 
 export function App() {
   const { phone, wide } = useSize();
-  const sidebar = useApp((s) => s.sidebar), sending = useApp((s) => s.sending), reporting = useApp((s) => s.reporting), mode = useApp((s) => s.mode);
+  const sidebar = useApp((s) => s.sidebar), sending = useApp((s) => s.sending), reporting = useApp((s) => s.reporting), finding = useApp((s) => s.finding), mode = useApp((s) => s.mode);
   const stage = useRef<Stage | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -72,6 +75,7 @@ export function App() {
           <Overlays phone={phone} stage={stage} open={openAny} />
           <InlineTextEditor phone={phone} />
           {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL, 3MF or STEP, several at once is fine</span></p></div>}
+          {finding && <Find phone={phone} openFile={openAny} about={() => setIntro('about')} />}
           {sending && <SendDialog />}
           {reporting !== null && <ReportDialog about={reporting} />}
           <Toasts phone={phone} />
@@ -97,14 +101,15 @@ export function App() {
 /* ------------------------------------------------------------------ */
 
 function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => void; openAny: () => void; about: () => void }) {
+  const { fresh, see: seeNews } = useNews();
   const drop = useApp((s) => s.autoDrop), full = useApp((s) => s.objects.length > 0), busy = useApp((s) => !!s.busy);
-  const mode = useApp((s) => s.mode), result = useApp((s) => s.result), printer = useApp((s) => s.printer), sidebar = useApp((s) => s.sidebar);
+  const mode = useApp((s) => s.mode), result = useApp((s) => s.result), printer = useApp((s) => s.printer), sidebar = useApp((s) => s.sidebar), finding = useApp((s) => s.finding);
   return (
-    <header className={cx('z-20 flex h-[52px] shrink-0 items-center border-b border-line bg-panel', phone ? 'gap-0 px-1.5' : 'gap-2 px-3')}>
+    <header className={cx('z-20 flex h-[52px] shrink-0 items-center border-b border-line bg-panel', phone ? 'gap-0 px-1.5' : 'gap-2 px-3 max-[820px]:gap-1 max-[820px]:px-2')}>
       {!phone && <span className="flex items-center gap-2.5"><Logo /><h1 className="text-[19px] font-semibold tracking-[-0.01em] max-[1023px]:sr-only">ApexSlice</h1></span>}
       <div className={cx('flex items-center', phone ? 'gap-1' : 'ml-3 gap-1.5')}>
         <span className="flex">
-          <Button onClick={open} title="Import STL, 3MF or STEP files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} />Import 3D</Button>
+          <Button onClick={open} title="Import STL, 3MF or STEP files. You can also drop them on the plate." className={cx('!border-cyan/45 !bg-cyan/10 !text-cyan hover:!bg-cyan/20', phone ? '!px-2.5' : '!rounded-r-none')}><FileInput size={16} className={phone ? 'max-[379px]:hidden' : ''} />{phone ? 'Import' : 'Import 3D'}</Button>
           {!phone && (
             <Menu width={272} trigger={(o, t) => <button type="button" aria-label="Import options" aria-expanded={o} onClick={t} className="grid h-8 w-7 place-items-center rounded-r-md border border-l-0 border-cyan/45 bg-cyan/10 text-cyan hover:bg-cyan/20 pointer-coarse:h-11 pointer-coarse:w-9"><ChevronDown size={14} /></button>}>
               {(close) => (
@@ -132,18 +137,20 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
           )}
         </Menu>
         {!phone && <Menu width={256} trigger={(o, t) => <Button onClick={t} className={o ? '!border-line2' : ''} title="Save the shapes on the plate"><Save size={16} /><span className="max-[1023px]:sr-only">Save</span></Button>}>{(close) => <SaveItems close={close} />}</Menu>}
-        <Button disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}><Download size={16} className={phone ? 'max-[389px]:hidden' : ''} />{phone ? 'STL' : <><span className="max-[1023px]:sr-only">Export </span>STL</>}</Button>
+        <Button disabled={!full || busy} onClick={() => void exportModel('stl', 'plate')} title="Save everything on the plate as one STL" className={phone ? '!px-2.5' : ''}>{!phone && <Download size={16} />}{phone ? 'STL' : <><span className="max-[1023px]:sr-only">Export </span>STL</>}</Button>
         {!phone && <BackForward words={window.innerWidth >= 1180} />}
       </div>
       <span className="flex-1" />
-      {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
+      {!phone && <Segmented className="w-[196px] max-[900px]:w-[138px] max-[900px]:[&_button]:px-1" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
       <span className="flex-1" />
+      {!phone && <button type="button" aria-label="Search" title="Search tools, settings, printers (/)" aria-pressed={finding} onClick={() => set({ finding: !finding })} className={cx('flex h-8 shrink-0 items-center gap-2 rounded-md border px-2.5 pointer-coarse:h-11', finding ? 'border-cyan text-cyan' : 'border-line2 text-ink hover:border-cyan hover:text-cyan')}><Search size={17} /><span className="max-[1179px]:sr-only">Search</span></button>}
       <button type="button" title={`${printer.name}. Click to change the printer.`} onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 min-w-0 max-w-[260px] shrink truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink min-[1320px]:block">{printer.name}</button>
       {!phone && (
-        <Menu align="right" width={232} trigger={(o, t) => <IconButton icon={<CircleHelp size={18} />} label="Help" on={o} onClick={t} />}>
+        <Menu align="right" width={232} trigger={(o, t) => <span className="relative"><IconButton icon={<CircleHelp size={18} />} label="Help" on={o} onClick={t} />{fresh && <span aria-hidden className="pointer-events-none absolute right-1 top-1 size-2 rounded-full bg-cyan" />}</span>}>
           {(close) => (
             <>
               <MenuItem icon={<BookOpen size={15} />} note="Short how-tos with pictures" onClick={() => { close(); window.open(HELP, '_blank', 'noopener'); }}>How to use it</MenuItem>
+              <MenuItem icon={<Sparkles size={15} />} note={`Version ${VERSION}`} onClick={() => { close(); seeNews(); }}>{fresh ? <span className="flex items-center gap-2">What's new<span className="size-2 rounded-full bg-cyan" /></span> : "What's new"}</MenuItem>
               <MenuItem icon={<MessageSquareWarning size={15} />} note="Write to support" onClick={() => { close(); set({ reporting: '' }); }}>Report a problem</MenuItem>
               <MenuItem icon={<Info size={15} />} onClick={() => { close(); about(); }}>About ApexSlice</MenuItem>
             </>
@@ -153,6 +160,7 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
       {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
       {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
       {phone && <BackForward />}
+      {phone && <IconButton icon={<Search size={20} />} label="Search" on={finding} onClick={() => set({ finding: !finding, sidebar: false })} />}
       {phone ? <IconButton icon={<SlidersHorizontal size={19} />} label="Settings" on={sidebar} onClick={() => set({ sidebar: !sidebar })} />
         : !sidebar && <Button onClick={() => set({ sidebar: true })}><PanelRightOpen size={16} /><span className="max-[1023px]:sr-only">Settings</span></Button>}
     </header>
@@ -408,9 +416,11 @@ function useShortcuts(stage: React.RefObject<Stage | null>): void {
       if (mod) {
         if (k === 'z') run(e.shiftKey ? redo : undo); else if (k === 'y') run(redo);
         else if (k === 'd') run(() => cloneSelected()); else if (k === 'a') run(() => set({ selected: s.objects.map((o) => o.id), part: null }));
+        else if (k === 'k' || k === 'f') run(() => set({ finding: true }));
         else if (k === 's' && s.result) run(() => void exportGcode()); else if (k === 'r') return;
         return;
       }
+      if (k === '/') return run(() => set({ finding: true }));
       if (k === '0' || k === 'home') return run(() => stage.current?.home());
       if (k === '7') return run(() => stage.current?.view('top'));
       if (k === '1') return run(() => stage.current?.view('front'));

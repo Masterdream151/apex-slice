@@ -73,3 +73,12 @@ option { background: #222226; color: #ededf2; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 /* the text bar: the part stays visible through it while you type */
 .glass { background: rgb(25 25 28 / .86); border: 1px solid rgb(255 255 255 / .14); box-shadow: 0 12px 40px rgb(0 0 0 / .5), inset 0 1px 0 rgb(255 255 255 / .07); backdrop-filter: blur(18px) saturate(1.5); -webkit-backdrop-filter: blur(18px) saturate(1.5); }
+
+/* the handle that turns an open text */
+.text-knob, .text-stem { position: absolute; left: 0; top: 0; display: none; z-index: 15; }
+.text-knob { width: 44px; height: 44px; place-items: center; border-radius: 50%; color: var(--color-coal); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.text-knob::before { content: ""; position: absolute; inset: 4px; z-index: -1; border-radius: 50%; background: var(--color-cyan); box-shadow: 0 2px 10px rgb(0 0 0 / .55); transition: inset .12s; }
+.text-knob:hover::before { inset: 2px; }
+.text-knob[data-on] { cursor: grabbing; }
+.text-knob[data-on]::before { inset: 0; }
+.text-stem { height: 2px; margin-top: -1px; transform-origin: 0 50%; background: var(--color-cyan); pointer-events: none; }

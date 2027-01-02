@@ -202,15 +202,17 @@ export function changeText(d: Partial<TextConfig>): void {
   const { fontId, size, depth, bevel, alignment, curveRadius, mode, slot, bridges } = { ...t.c, ...d };
   style = { ...style, fontId, depth, ...(t.c.wrap ? {} : { bevel, curveRadius }), alignment, mode, slot, bridges, ...(d.size !== undefined ? { size } : {}) };
   set({ text: { ...t, c: { ...t.c, ...d } } });
-  want(false);
+  if (d.localMatrix) follow(); else want(false);
 }
 /** Slide the text to another place, or another face. */
 export function moveTextTo(m: number[], turn: number, eye?: number): void { changeText({ localMatrix: m, surfaceNormal: axis(m, 2), turn, ...(eye ? { eye } : {}) }); }
 
+/** While it is dragged or turned: rebuild as often as there is time for, not only once the hand rests. */
+function follow(): void { again = true; if (!running && !timer) timer = window.setTimeout(() => void run(), 30); }
 /** Rebuild soon: 80 ms after the last key, and never two at once. */
 function want(soon: boolean): void { clearTimeout(timer); again = true; timer = window.setTimeout(() => void run(), soon ? 0 : 80); }
 function run(): Promise<void> {
-  clearTimeout(timer);
+  clearTimeout(timer); timer = 0;
   return (running ??= (async () => {
     try { while (again && now) { again = false; await build(now); } } finally { running = null; }
   })());
@@ -265,13 +267,13 @@ async function build(s: Session): Promise<void> {
 /** Tell the editor what came out, unless the person typed on in the meantime. */
 function note(s: Session, c: TextConfig, info: TextEdit['info']): void { if (s === now) set((g) => (g.text ? { text: { ...g.text, info, c: { ...g.text.c, box: c.box, span: c.span, ...(s.auto ? { size: c.size, full: c.size } : {}) } } } : {})); }
 
-function over(): void { clearTimeout(timer); now = null; again = false; delete typing.hold; delete typing.settle; delete typing.cancel; delete typing.finish; set({ text: null }); }
+function over(): void { clearTimeout(timer); timer = 0; now = null; again = false; delete typing.hold; delete typing.settle; delete typing.cancel; delete typing.finish; set({ text: null }); }
 /** End typing with what is on the plate. */
 function settleText(): void {
   const s = now, t = get().text;
   if (!s || !t) return;
   over();
-  const same = (t.from === 'edit' || (t.from === 'replace' && !!s.first.text && !!t.read)) && (['text', 'fontId', 'size', 'depth', 'bevel', 'alignment', 'curveRadius', 'mode', 'slot', 'bridges', 'turn'] as const).every((k) => t.c[k] === s.first[k]) && t.c.localMatrix.every((v, i) => v === s.first.localMatrix[i]);
+  const same = (t.from === 'edit' || (t.from === 'replace' && !!s.first.text && !!t.read)) && (['text', 'fontId', 'size', 'depth', 'bevel', 'alignment', 'curveRadius', 'mode', 'slot', 'bridges', 'turn', 'mirrorX', 'mirrorY'] as const).every((k) => (t.c[k] || false) === (s.first[k] || false)) && t.c.localMatrix.every((v, i) => v === s.first.localMatrix[i]);
   if (!s.touched) return;
   if (same || (t.from === 'new' && !t.c.text.trim())) set({ objects: s.from.objects }); else book(s.from);
 }

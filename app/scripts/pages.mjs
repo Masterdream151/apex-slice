@@ -27,11 +27,11 @@ ${ask(['Does the outside change?', 'No. Only the inside is taken out.'], ['Can I
     about: 'Put a name or a label on any STL or 3MF online for free. Raised, engraved, cut through or flush in another color, with 195 fonts, on flat and curved surfaces.',
     lead: 'Tap a surface and type. The letters can stand out, go in, cut through, or sit flush in a second color, and you can change the words at any time.',
     img: pic('text', 'The word APEX being typed onto the front of a box, with font, size and depth settings beside it', false),
-    body: `<h2>How to do it</h2>${steps('Open ApexSlice and press <b>Import 3D</b>, or start from a simple shape under <b>Shapes</b>.', 'Pick the <b>Text</b> tool, the T on the left.', 'Tap the surface and type. Choose the font, <b>Height</b> and <b>Depth</b> in the bar.', 'Choose <b>Raised</b>, <b>Engraved</b>, <b>Cut through</b> or <b>Flush</b>.', 'Press <b>Done</b>. Drag the text to move it, or tap it again to change it.')}
+    body: `<h2>How to do it</h2>${steps('Open ApexSlice and press <b>Import 3D</b>, or start from a simple shape under <b>Shapes</b>.', 'Pick the <b>Text</b> tool, the T on the left.', 'Tap the surface and type. Choose the font, <b>Height</b> and <b>Depth</b> in the bar. Drag the round handle to turn the text.', 'Choose <b>Raised</b>, <b>Engraved</b>, <b>Cut through</b> or <b>Flush</b>.', 'Press <b>Done</b>. Drag the text to move it, or tap it again to change it.')}
 <h2>On curved or uneven shapes</h2><p>Choose <b>Draw a box</b>, turn the model to the side you want to read from and drag a box over it. The letters follow every surface inside the box, around curves and over edges, and read straight from where you were looking.</p>
 <h2>Change text that is already on a model</h2><p>Click the letters on a downloaded model. If ApexSlice can read them, the menu shows <b>Edit text</b> with the words and the closest font. Type the new words and the old letters are replaced. It needs a fairly flat surface under them, and very fancy lettering may not be recognized.</p>
 <h2>Letters that print well</h2><p>A note under the text says if the strokes are too thin for your nozzle. With a 0.4 mm nozzle, bold fonts from about 6 mm in height are safe. Thin scripts need to be larger. For text that is cut right through, use a font from the Stencil group, or the middle of an O falls out.</p>
-${ask(['Can I use my own font?', 'Yes. Drop a TTF, OTF or WOFF file on the page, or the ZIP from a font site.'], ['Can the text have another color?', 'Yes. Raised and flush text is a part of its own, so it can use another filament. Save as 3MF to keep the colors. An STL holds only the shape.'], PRIVATE, FREE)}`,
+${ask(['Can I use my own font?', 'Yes. Drop a TTF, OTF or WOFF file on the page, or the ZIP from a font site.'], ['Can I make mirrored text for a stamp?', 'Yes. Press <b>Reverse</b> in the bar. <b>Flip</b> turns it over from top to bottom.'], ['Can the text have another color?', 'Yes. Raised and flush text is a part of its own, so it can use another filament. Save as 3MF to keep the colors. An STL holds only the shape.'], PRIVATE, FREE)}`,
   },
   {
     slug: 'edit-stl', name: 'Edit an STL', line: 'Push and pull faces, round edges, resize holes', title: 'Edit STL Files Online, Free | ApexSlice', h1: 'Edit an STL without CAD',
@@ -83,6 +83,7 @@ ${ask(FREE, ['Can I keep using my usual slicer as well?', 'Yes. Save the project
 ];
 
 const HOW = [
+  ['find', 'Find anything', '<p>Press the magnifying glass at the top and type what you want to do, such as “hole”, “infill” or the name of your printer. Tap a result and it opens.</p>'],
   ['start', 'Import, slice, print', `${steps('Press <b>Import 3D</b> and pick an STL, 3MF or STEP file. You can also drop it on the plate.', 'Open <b>Settings</b> and pick your <b>Printer</b>, <b>Filament</b> and quality.', 'Press <b>Slice plate</b>. Drag the ruler on the right to look through the layers.', 'Press <b>Export G-code</b>, or <b>G-code</b> on a phone.')}<p>Your plate is still there when you come back in the same browser. To keep it elsewhere, use <b>Save project (3MF)</b>.</p>${pic('slice', 'The layer preview after slicing')}`],
   ['move', 'Move, turn and resize', '<p>Click a model, then pick <b>Move</b>, <b>Rotate</b> or <b>Scale</b> on the left. Drag the handles or type numbers. <b>Lay flat</b> puts a face you pick on the bed, and <b>Find the best side</b> chooses one for you.</p><p>In a file with several pieces, click one piece to change only that one. <b>Back</b> and <b>Forward</b> at the top undo and redo.</p>'],
   ['shape', 'Change the shape', `<p><b>Push or pull a face</b>, <b>Round or bevel edges</b> and <b>Lengthen</b> change the model itself. <a href="/edit-stl/">More about editing</a>.</p>${pic('pull', 'A face being pulled up')}`],
@@ -100,6 +101,17 @@ const HOW = [
   ['phone', 'Use it like an app', '<p>On an iPhone, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. In Chrome or Edge, the browser menu can install it. It then opens without internet, too.</p>'],
   ['slow', 'If a model is slow', '<p>Click it and use <b>Make it lighter</b>. That takes out triangles that hardly matter. Very large models work better on a computer than on a phone.</p>'],
   ['trouble', 'If something goes wrong', '<p>Press <b>Back</b> first. If that does not help, <a href="/#report">report the problem</a>. The form fills in your browser and settings for you, and you can read everything before it is sent. You can also write to <a href="mailto:support@apexslice.com">support@apexslice.com</a>.</p>'],
+];
+
+/** Newest first: version, day, headline, points. Add one for every version that people would notice. */
+const NEWS = [
+  ['1.14', '2027-01-02', 'Search, and text you turn with a finger', ['A magnifying glass at the top finds every tool, setting, printer, filament and how-to. On a keyboard, press <b>/</b>.', 'An open text has a round handle. Drag it to turn the text to any angle.', 'New <b>Flip</b> and <b>Reverse</b> buttons for text, next to the 90° buttons. Reversed text is right for stamps and molds.', 'This page.']],
+  ['1.13', '2027-01-02', 'Help and problem reports', ['A <a href="/help/">help page</a> with short how-tos.', '<b>Report a problem</b> fills in an email with the details that help to find the cause.']],
+  ['1.12', '2027-01-02', 'Faster', ['The page starts after about a tenth of the download it needed before.', 'Slicing uses several processor cores.']],
+  ['1.11', '2027-01-02', 'Plates, STEP files, measuring and more', ['Several plates in one project.', 'Open STEP and IGES files from CAD programs.', 'A <b>Measure</b> tool for thickness, diameter and distance.', 'Cut a model and join it again with sliding dovetails.', '<b>Make it lighter</b> for heavy models.', 'Other settings between two heights.', '<b>Soft seam</b>, and less waste when colors change.', 'Filaments by brand, and use without internet.']],
+  ['1.10', '2027-01-02', 'More printers and calibration tests', ['Presets for common Creality, Bambu Lab, Prusa, Elegoo and Anycubic printers.', 'A temperature tower, flow tiles and a retraction test.', 'Brim ears that hold down corners.', 'Paint where the seam goes.']],
+  ['1.9', '2027-01-01', 'Hollow out', ['Turn a model or one piece into a shell, with drain holes and plugs that fit.']],
+  ['1.8', '2027-01-01', 'Send, paint supports, settings per piece', ['Send a print to Creality, Klipper and OctoPrint printers on your network.', 'Paint where supports go, and where they must not.', 'Other infill and walls for one piece.']],
 ];
 
 const plain = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -130,7 +142,7 @@ const page = ({ slug, title, about, img, html }) => `<!doctype html>
 <main>
 ${html}
 </main>
-<footer><div><a href="/">ApexSlice</a><a href="/help/">Help</a><a href="/#report">Report a problem</a><a href="mailto:support@apexslice.com">support@apexslice.com</a></div></footer>
+<footer><div><a href="/">ApexSlice</a><a href="/help/">Help</a><a href="/whats-new/">What's new</a><a href="/#report">Report a problem</a><a href="mailto:support@apexslice.com">support@apexslice.com</a></div></footer>
 </body>
 </html>
 `;
@@ -140,8 +152,13 @@ put('help', page({
   slug: 'help', title: 'How to Use ApexSlice: Short How-Tos', about: 'Short how-tos for ApexSlice: import and slice a model, edit an STL, add text, hollow out, cut, paint supports and colors, tune your printer and send a print.',
   html: `<h1>How to use ApexSlice</h1>\n<p class="lead text">Short answers, one job at a time.</p>\n<ul class="toc">${HOW.map(([id, t]) => `<li><a href="#${id}">${t}</a></li>`).join('')}</ul>\n${HOW.map(([id, t, b]) => { const k = b.indexOf('<img'); return `<section id="${id}"><div class="text"><h2>${t}</h2>${k < 0 ? b : b.slice(0, k)}</div>${k < 0 ? '' : b.slice(k)}</section>`; }).join('\n')}\n${more('')}`,
 }));
+const date = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+put('whats-new', page({
+  slug: 'whats-new', title: "What's New in ApexSlice", about: 'The latest changes to ApexSlice, the free 3D printing slicer and STL editor in your browser, version by version.',
+  html: `<h1>What's new</h1>\n<p class="lead text">ApexSlice updates by itself. Here is what changed.</p>\n<div class="text">${NEWS.map(([v, d, t, l]) => `<section id="v${v}"><h2>${t}</h2><p class="note">Version ${v}, <time datetime="${d}">${date(d)}</time></p><ul>${l.map((x) => `<li>${x}</li>`).join('')}</ul></section>`).join('\n')}</div>`,
+}));
 const day = new Date().toISOString().slice(0, 10);
-writeFileSync('public/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', 'help/', ...PAGES.map((p) => `${p.slug}/`)].map((u) => `<url><loc>${SITE}/${u}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`);
+writeFileSync('public/sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', 'help/', 'whats-new/', ...PAGES.map((p) => `${p.slug}/`)].map((u) => `<url><loc>${SITE}/${u}</loc><lastmod>${day}</lastmod></url>`).join('\n')}\n</urlset>\n`);
 writeFileSync('public/robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
 export const LINKS = PAGES.map((p) => [p.slug, p.name]);
-console.log(`${PAGES.length + 1} pages written`);
+console.log(`${PAGES.length + 2} pages written`);

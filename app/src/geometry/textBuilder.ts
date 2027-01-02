@@ -47,6 +47,8 @@ export interface TextConfig {
   bridges: boolean;
   /** degrees it was turned from the upright position */
   turn: number;
+  /** reversed like in a mirror, and turned upside down in one */
+  mirrorX?: boolean; mirrorY?: boolean;
   /** outline box in the text plane, filled in when it is built */
   box: [number, number, number, number];
   /** drawn as a box over the model: the letters lie on whatever is under them, seen against the z axis of `localMatrix` */
@@ -108,7 +110,7 @@ export function glyphShape(f: Font, ch: string): { paths: Paths; advance: number
   return g ? { paths: union(contours(f, g, k)), advance: (f.glyphs.get(g).advanceWidth ?? 0) * k } : null;
 }
 
-type Look = Pick<TextConfig, 'text' | 'size' | 'alignment' | 'curveRadius' | 'fit'>;
+type Look = Pick<TextConfig, 'text' | 'size' | 'alignment' | 'curveRadius' | 'fit' | 'mirrorX' | 'mirrorY'>;
 /** Clean polygons of a text, centred on its middle. */
 export function outlineOf(f: Font, c: Look): ExPoly[] {
   const { cap } = measure(f), k = c.size / cap, rows = c.text.replace(/\s+$/, '').split('\n'), wide1 = c.fit?.wide ?? 1, track = (c.fit?.track ?? 0) * c.size, gap = c.size * (c.fit?.gap ?? 1.55);
@@ -134,7 +136,8 @@ export function outlineOf(f: Font, c: Look): ExPoly[] {
   const clean = simplifyAll(union(all), U(0.004), 0.005 * SCALE * SCALE);
   if (!clean.length) return [];
   const b = boxOf(clean), mx = Math.round((b.x0 + b.x1) / 2), my = Math.round((b.y0 + b.y1) / 2);
-  return toExPolys(clean.map((p) => p.map((q) => ({ x: q.x - mx, y: q.y - my }))));
+  const fx = c.mirrorX ? -1 : 1, fy = c.mirrorY ? -1 : 1;
+  return toExPolys(clean.map((p) => { const r = p.map((q) => ({ x: (q.x - mx) * fx, y: (q.y - my) * fy })); return fx * fy < 0 ? r.reverse() : r; })); // one mirror turns outlines the other way round
 }
 export function boundsOf(ex: ExPoly[]): [number, number, number, number] { if (!ex.length) return [0, 0, 0, 0]; const b = boxOf(ex.map((e) => e.outer)); return [b.x0 / SCALE, b.y0 / SCALE, b.x1 / SCALE, b.y1 / SCALE]; }
 

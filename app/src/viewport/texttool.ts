@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { flushSync } from 'react-dom';
 import { hooks } from '../app/slicer';
 import { faceAt, V3 } from '../app/face';
-import { finishText, lettersAt, lettersWait, openBook, moveTextTo, newText, openText, replaceAt, Target, wrapText } from '../app/text';
+import { changeText, finishText, lettersAt, lettersWait, openBook, moveTextTo, newText, openText, replaceAt, Target, wrapText } from '../app/text';
 import { get, set, State, toast } from '../app/store';
 import { axis, frameFrom, local, point } from '../app/textframe';
 import { frameOf } from '../engine/solid';
@@ -31,10 +31,53 @@ export class TextTool implements Tool3D {
     v.layer.add(this.box.group, this.hint.group);
     this.band.style.cssText = 'position:fixed;display:none;z-index:25;pointer-events:none;border:1.5px dashed #ff9f2e;background:rgb(255 159 46 / .14);border-radius:3px';
     document.body.append(this.band);
+    const k = this.knob;
+    k.className = 'text-knob'; k.title = 'Drag to turn the text'; k.setAttribute('aria-hidden', 'true');
+    k.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>';
+    this.stem.className = 'text-stem';
+    v.canvas.parentElement!.append(this.stem, k);
+    k.addEventListener('pointerdown', (e) => this.hold(e)); k.addEventListener('pointermove', (e) => this.twist(e));
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) k.addEventListener(n, () => this.release());
   }
-  dispose(): void { this.band.remove(); }
+  /** Round handle under the text, and the line that ties it to the box. */
+  private knob = document.createElement('div');
+  private stem = document.createElement('div');
+  private turning: { id: number; m: number[]; M: THREE.Matrix4; from: number; turn: number; /** the finger may pick the handle up beside its middle */ screen: boolean } | null = null;
+  /** -1 = handle below the text, 1 = above, where that place is hidden */
+  private side: 1 | -1 = -1;
+  /** Direction from the middle of the text to the finger, in the text plane as it was at the start. */
+  private aim(e: PointerEvent, m: number[], M: THREE.Matrix4, screen: boolean): number | null {
+    const c = new THREE.Vector3(...axis(m, 3)).applyMatrix4(M);
+    if (screen) { const r = this.v.canvas.getBoundingClientRect(), p = c.clone().project(this.v.cam); return Math.atan2(r.top + ((1 - p.y) / 2) * r.height - e.clientY, e.clientX - r.left - ((p.x + 1) / 2) * r.width); }
+    const n = new THREE.Vector3(...axis(m, 2)).transformDirection(M), p = this.v.rayAt(e.clientX, e.clientY).intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, c), new THREE.Vector3())?.applyMatrix4(M.clone().invert());
+    if (!p) return null;
+    const q = local(m, [p.x, p.y, p.z]); return Math.atan2(q[1], q[0]);
+  }
+  private hold(e: PointerEvent): void {
+    const t = get().text, o = get().objects.find((q) => q.id === t?.obj);
+    if (!t || !o || e.button > 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const M = frameMatrix(o), m = t.c.localMatrix, c = new THREE.Vector3(...axis(m, 3)).applyMatrix4(M), lean = Math.abs(new THREE.Vector3(...axis(m, 2)).transformDirection(M).dot(c.sub(this.v.cam.position).normalize())), screen = lean < 0.2, from = this.aim(e, m, M, screen);
+    if (from === null) return;
+    this.turning = { id: e.pointerId, m, M, from, turn: t.c.turn, screen };
+    this.knob.setPointerCapture(e.pointerId); this.knob.dataset.on = '';
+  }
+  private twist(e: PointerEvent): void {
+    const k = this.turning, t = get().text;
+    if (!k || !t || e.pointerId !== k.id) return;
+    const a = this.aim(e, k.m, k.M, k.screen);
+    if (a === null) return;
+    let turn = k.turn + ((a - k.from) * 180) / Math.PI;
+    const straight = Math.round(turn / 45) * 45;
+    turn = Math.abs(turn - straight) < 2.5 ? straight : Math.round(turn); // settles on straight and slanted by itself
+    turn = ((((turn + 180) % 360) + 360) % 360) - 180; if (turn === -180) turn = 180;
+    if (turn !== t.c.turn) changeText({ turn });
+  }
+  private release(): void { if (!this.turning) return; this.turning = null; delete this.knob.dataset.on; this.v.label(null); this.v.invalidate(); }
+  private hideKnob(): void { this.release(); this.knob.style.display = this.stem.style.display = 'none'; }
+  dispose(): void { this.band.remove(); this.knob.remove(); this.stem.remove(); }
   enter(): void { warmUp(); void openBook().catch(() => undefined); void loadFont(fontOf('').id).catch(() => undefined); }
-  leave(): void { void finishText(); this.box.hide(); this.hint.hide(); this.seen = null; this.band.style.display = 'none'; this.v.canvas.style.cursor = ''; this.v.label(null); }
+  leave(): void { void finishText(); this.hideKnob(); this.box.hide(); this.hint.hide(); this.seen = null; this.band.style.display = 'none'; this.v.canvas.style.cursor = ''; this.v.label(null); }
 
   /* ---- picking ------------------------------------------------------------- */
 
@@ -216,7 +259,7 @@ export class TextTool implements Tool3D {
   }
   private draw(): void {
     const t = get().text, o = get().objects.find((q) => q.id === t?.obj);
-    if (!t || !o) { this.box.hide(); this.v.invalidate(); return; }
+    if (!t || !o) { this.box.hide(); this.hideKnob(); this.v.invalidate(); return; }
     this.box.show(new Float32Array(9), this.edges(t.c.localMatrix, this.bounds(), t.c.mode === 'emboss' ? t.c.depth : 0), frameMatrix(o));
     this.v.invalidate();
   }
@@ -229,6 +272,16 @@ export class TextTool implements Tool3D {
     const M = frameMatrix(o), [x0, y0, x1, y1] = this.bounds(), { w, h, l, t: top } = this.v.clear(), v = new THREE.Vector3(), z = t.c.mode === 'emboss' ? t.c.depth : 0;
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
     for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) { v.set(...point(t.c.localMatrix, x, y, z)).applyMatrix4(M).project(this.v.cam); const X = ((v.x + 1) / 2) * w, Y = ((1 - v.y) / 2) * h; a = Math.min(a, X); b = Math.min(b, Y); c = Math.max(c, X); d = Math.max(d, Y); }
+    // The handle to turn it with hangs 46 px under the text, or stands over it where the lower place cannot be reached.
+    const mid = new THREE.Vector3(...point(t.c.localMatrix, 0, 0, z)).applyMatrix4(M), mm = this.v.pixel(mid), px = (x: number, y: number): [number, number] => { v.set(...point(t.c.localMatrix, x, y, z)).applyMatrix4(M).project(this.v.cam); return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h]; };
+    const spot = (s: 1 | -1): { foot: [number, number]; at: [number, number] } => { const edge = s > 0 ? y1 + 0.8 : y0 - 0.8, foot = px((x0 + x1) / 2, edge), far = px((x0 + x1) / 2, edge + s * mm * 46), dx = far[0] - foot[0], dy = far[1] - foot[1], l = Math.hypot(dx, dy) || 1, k = Math.max(l, 40) / l; return { foot, at: [foot[0] + dx * k, foot[1] + dy * k] }; };
+    const shown = bar.getBoundingClientRect(), view = this.v.canvas.getBoundingClientRect(), free = ([x, y]: [number, number]): boolean => x > 24 && x < w - 24 && y > 24 && y < h - 24 && (w >= 720 || y > shown.bottom - view.top + 20) && y + view.top < (window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : 1e4) - 20;
+    if (!this.turning) this.side = !free(spot(-1).at) && free(spot(1).at) ? 1 : -1;
+    const { foot, at } = spot(this.side), len = Math.hypot(at[0] - foot[0], at[1] - foot[1]);
+    Object.assign(this.knob.style, { display: 'grid', transform: `translate(${at[0] - 22}px, ${at[1] - 22}px)` });
+    Object.assign(this.stem.style, { display: 'block', width: `${Math.max(0, len - 16)}px`, transform: `translate(${foot[0]}px, ${foot[1]}px) rotate(${Math.atan2(at[1] - foot[1], at[0] - foot[0])}rad)` });
+    if (this.turning) this.v.label(`${Math.round(t.c.turn)}°`, mid);
+    a = Math.min(a, at[0] - 24); b = Math.min(b, at[1] - 24); c = Math.max(c, at[0] + 24); d = Math.max(d, at[1] + 24);
     const vis = window.visualViewport, box = this.v.canvas.getBoundingClientRect(), low = Math.min(h, vis ? vis.offsetTop + vis.height - box.top : h) - 8, high = Math.max(8, vis ? vis.offsetTop - box.top + 8 : 8, Math.min(top, 12)), bw = bar.offsetWidth, bh = bar.offsetHeight, phone = w < 720, left = phone ? 8 : Math.min(l || 8, w - bw - 8), gap = 16;
     const x = Math.max(left, Math.min(w - bw - (phone ? 8 : 96), (a + c) / 2 - bw / 2)), above = b - gap - bh, y = phone ? high : above >= high ? above : d + gap + bh <= low ? d + gap : b - high > low - d ? high : low - bh;
     bar.style.transform = `translate(${Math.round(Math.max(phone ? 8 : 8, x))}px, ${Math.round(Math.max(high, Math.min(low - bh, y)))}px)`;

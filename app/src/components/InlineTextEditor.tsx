@@ -4,7 +4,7 @@
  * It opens with everything selected, so the first key replaces the old words. The viewport moves
  * it along with the text (texttool.ts, drawn()); this file only knows what to show.
  */
-import { AlignCenter, AlignLeft, AlignRight, Check, ChevronDown, CornerDownLeft, Crosshair, Minus, Plus, RotateCcw, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Check, ChevronDown, CornerDownLeft, Crosshair, FlipHorizontal2, FlipVertical2, Minus, Plus, RotateCcw, RotateCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hooks } from '../app/slicer';
 import { get, set, useApp } from '../app/store';
@@ -75,7 +75,13 @@ function Bar({ phone }: { phone: boolean }) {
         <span className={cx('min-w-0', phone ? 'flex-1' : 'w-[82px]')} onFocus={() => setKeys(true)} onBlur={() => setKeys(false)}><NumberField id="t-pct" label="Size in percent" value={(c.size / full) * 100} min={10} max={1000} step={5} digits={0} unit="%" soon onChange={percent} /></span>
         <button type="button" aria-label="Larger" title="10 % larger" onClick={() => step(1)} className="w-8 shrink-0 pointer-coarse:w-10"><Plus size={16} /></button>
         {!phone && <span className="flex-1" />}
-        {([[90, RotateCcw, 'left'], [-90, RotateCw, 'right']] as const).map(([a, I, to]) => <button key={to} type="button" aria-label={`Turn 90° ${to}`} title={`Turn 90° to the ${to}`} onClick={() => quarter(a)} className="shrink-0 px-2"><span className="flex items-center gap-1"><I size={16} />90°</span></button>)}
+      </div>
+      <div role="group" aria-label="Turn and mirror" className="flex items-center gap-1.5 px-2 pb-2 [&_button]:h-[30px] [&_button]:flex-1 [&_button]:whitespace-nowrap [&_button]:rounded-md [&_button]:border [&_button]:border-transparent [&_button]:px-1 [&_button]:text-[13px] pointer-coarse:[&_button]:h-10">
+        <label htmlFor="t-turn" className="text-dim">Turn</label>
+        <span className="w-[62px] shrink-0" onFocus={() => setKeys(true)} onBlur={() => setKeys(false)}><NumberField id="t-turn" value={c.turn} min={-180} max={180} step={5} digits={0} unit="°" onChange={(turn) => change({ turn })} /></span>
+        {([[90, RotateCcw, 'left'], [-90, RotateCw, 'right']] as const).map(([a, I, to]) => <button key={to} type="button" aria-label={`Turn 90° ${to}`} title={`Turn 90° to the ${to}`} onClick={() => quarter(a)} className="bg-raise"><span className="flex items-center justify-center gap-1"><I size={15} />90°</span></button>)}
+        <button type="button" aria-pressed={!!c.mirrorY} title="Flip it top to bottom" onClick={() => change({ mirrorY: !c.mirrorY })} className={c.mirrorY ? '!border-cyan bg-raise text-cyan' : 'bg-raise'}><span className="flex items-center justify-center gap-1"><FlipHorizontal2 size={15} />Flip</span></button>
+        <button type="button" aria-pressed={!!c.mirrorX} title="Reverse it left to right, like in a mirror. For stamps and molds." onClick={() => change({ mirrorX: !c.mirrorX })} className={c.mirrorX ? '!border-cyan bg-raise text-cyan' : 'bg-raise'}><span className="flex items-center justify-center gap-1"><FlipVertical2 size={15} />Reverse</span></button>
       </div>
       {!small && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2 pb-2">
         <span className="flex items-center gap-1.5"><label htmlFor="t-size" className="text-dim">Height</label><NumberField id="t-size" className="w-[82px]" value={c.size} min={1} max={300} step={0.5} digits={2} unit="mm" onChange={(size) => change({ size })} /></span>
@@ -87,7 +93,6 @@ function Bar({ phone }: { phone: boolean }) {
       </div>}
       {more && (
         <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 border-t border-line2/70 p-2.5">
-          <Field label="Turn" id="t-turn"><NumberField id="t-turn" className="w-[82px]" value={c.turn} min={-180} max={180} step={5} digits={1} unit="°" onChange={(turn) => change({ turn })} /></Field>
           <Field label="Bevel" id="t-bev"><NumberField id="t-bev" className={cx('w-[82px]', (c.mode !== 'emboss' || c.wrap) && 'pointer-events-none opacity-40')} value={c.mode === 'emboss' && !c.wrap ? c.bevel : 0} min={0} max={5} step={0.1} digits={2} unit="mm" onChange={(bevel) => change({ bevel })} /></Field>
           <Field label="On a curve" id="t-arc"><Toggle id="t-arc" value={curved} onChange={(v) => change({ curveRadius: v ? Math.max(5, Math.round((c.box[2] - c.box[0]) * 0.7)) : 0 })} /></Field>
           <Field label="Curve radius" id="t-rad"><NumberField id="t-rad" className={cx('w-[82px]', !curved && 'pointer-events-none opacity-40')} value={c.curveRadius} min={-2000} max={2000} step={1} digits={1} unit="mm" onChange={(curveRadius) => change({ curveRadius })} /></Field>
@@ -104,7 +109,7 @@ function Bar({ phone }: { phone: boolean }) {
     </div>
   );
 }
-const More = ({ on, flip }: { on: boolean; flip: () => void }) => <button type="button" aria-label="More text settings" title="Turn, curve, bevel, alignment" aria-expanded={on} onClick={flip} className={cx('grid size-[30px] shrink-0 place-items-center rounded-md pointer-coarse:size-10', on ? 'bg-cyan text-coal' : 'text-dim hover:bg-raise hover:text-ink')}><SlidersHorizontal size={16} /></button>;
+const More = ({ on, flip }: { on: boolean; flip: () => void }) => <button type="button" aria-label="More text settings" title="Curve, bevel, alignment" aria-expanded={on} onClick={flip} className={cx('grid size-[30px] shrink-0 place-items-center rounded-md pointer-coarse:size-10', on ? 'bg-cyan text-coal' : 'text-dim hover:bg-raise hover:text-ink')}><SlidersHorizontal size={16} /></button>;
 
 /** Settings of the Text tool while no text is open. */
 export function TextPanel() {
