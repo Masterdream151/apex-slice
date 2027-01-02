@@ -189,6 +189,8 @@ export interface State {
   dim: boolean; showSeams: boolean; showRetracts: boolean; showCode: boolean; ghost: boolean;
 
   toasts: Toast[];
+  /** the Report window is open; text = the message it is about */
+  reporting: string | null;
 }
 export const HIDE_DEFAULT = (1 << 15) | (1 << 16); // travel and wipe
 
@@ -227,7 +229,7 @@ export const useApp = create<State>()(() => ({
   events: [], job: null, result: null, stale: false,
   lo: 0, hi: 0, cursor: 0, playing: false, rate: 10, colorBy: 'feature', hidden: HIDE_DEFAULT,
   dim: true, showSeams: false, showRetracts: false, showCode: false, ghost: false,
-  toasts: [],
+  toasts: [], reporting: null,
   ...readSaved(),
 }));
 export const get = useApp.getState;
@@ -245,8 +247,11 @@ useApp.subscribe((s, p) => {
 /* Toasts                                                               */
 /* ------------------------------------------------------------------ */
 let tid = 0;
+/** Told about every error message, for problem reports. */
+export const onBad: ((text: string) => void)[] = [];
 export function toast(text: string, kind: Toast['kind'] = 'info', ms = 5200): void {
   const id = ++tid;
+  if (kind === 'bad') for (const f of onBad) f(text);
   set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text }] }));
   setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ms);
 }

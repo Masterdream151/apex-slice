@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to Use ApexSlice: Short How-Tos</title>
+<meta name="description" content="Short how-tos for ApexSlice: import and slice a model, edit an STL, add text, hollow out, cut, paint supports and colors, tune your printer and send a print.">
+<link rel="canonical" href="https://apexslice.com/help/">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#141416">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="ApexSlice">
+<meta property="og:title" content="How to Use ApexSlice: Short How-Tos">
+<meta property="og:description" content="Short how-tos for ApexSlice: import and slice a model, edit an STL, add text, hollow out, cut, paint supports and colors, tune your printer and send a print.">
+<meta property="og:url" content="https://apexslice.com/help/">
+<meta property="og:image" content="https://apexslice.com/preview.png?v=2">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/pages/barlow-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/pages/page.css">
+</head>
+<body>
+<header class="bar"><div><a class="brand" href="/"><svg width="26" height="24" viewBox="0 0 26 24" aria-hidden="true"><g stroke-width="3.4" stroke-linecap="round"><path d="M12 3h2M9 9h8" stroke="#22e6ff"/><path d="M6 15h14" stroke="#ff9f2e"/><path d="M3 21h20" stroke="#39ff88"/></g></svg>ApexSlice</a><a class="quiet" href="/help/">Help</a><a class="go" href="/">Open the app</a></div></header>
+<main>
+<h1>How to use ApexSlice</h1>
+<p class="lead text">Short answers, one job at a time.</p>
+<ul class="toc"><li><a href="#start">Import, slice, print</a></li><li><a href="#move">Move, turn and resize</a></li><li><a href="#shape">Change the shape</a></li><li><a href="#text">Put text on it</a></li><li><a href="#hollow">Hollow it out</a></li><li><a href="#cut">Cut it in parts</a></li><li><a href="#supports">Add supports</a></li><li><a href="#color">Print in several colors</a></li><li><a href="#seam">Hide the seam</a></li><li><a href="#lift">When corners lift off the bed</a></li><li><a href="#tune">Tune your printer</a></li><li><a href="#zones">Other settings for a piece or a height</a></li><li><a href="#plates">Work with several plates</a></li><li><a href="#send">Send it to the printer</a></li><li><a href="#phone">Use it like an app</a></li><li><a href="#slow">If a model is slow</a></li><li><a href="#trouble">If something goes wrong</a></li></ul>
+<section id="start"><div class="text"><h2>Import, slice, print</h2><ol><li>Press <b>Import 3D</b> and pick an STL, 3MF or STEP file. You can also drop it on the plate.</li><li>Open <b>Settings</b> and pick your <b>Printer</b>, <b>Filament</b> and quality.</li><li>Press <b>Slice plate</b>. Drag the ruler on the right to look through the layers.</li><li>Press <b>Export G-code</b>, or <b>G-code</b> on a phone.</li></ol><p>Your plate is still there when you come back in the same browser. To keep it elsewhere, use <b>Save project (3MF)</b>.</p></div><img src="/pages/slice.webp" width="1200" height="740" alt="The layer preview after slicing" loading="lazy"></section>
+<section id="move"><div class="text"><h2>Move, turn and resize</h2><p>Click a model, then pick <b>Move</b>, <b>Rotate</b> or <b>Scale</b> on the left. Drag the handles or type numbers. <b>Lay flat</b> puts a face you pick on the bed, and <b>Find the best side</b> chooses one for you.</p><p>In a file with several pieces, click one piece to change only that one. <b>Back</b> and <b>Forward</b> at the top undo and redo.</p></div></section>
+<section id="shape"><div class="text"><h2>Change the shape</h2><p><b>Push or pull a face</b>, <b>Round or bevel edges</b> and <b>Lengthen</b> change the model itself. <a href="/edit-stl/">More about editing</a>.</p></div><img src="/pages/pull.webp" width="1200" height="740" alt="A face being pulled up" loading="lazy"></section>
+<section id="text"><div class="text"><h2>Put text on it</h2><p>Pick the <b>Text</b> tool, tap a surface and type. For curved shapes use <b>Draw a box</b>. <a href="/add-text-to-stl/">More about text</a>.</p></div></section>
+<section id="hollow"><div class="text"><h2>Hollow it out</h2><p>Click the model, then <b>Hollow out</b>. Set the walls, add drain holes if you need them, and press <b>Hollow it out</b>. <a href="/hollow-out-stl/">More about hollowing</a>.</p></div></section>
+<section id="cut"><div class="text"><h2>Cut it in parts</h2><p>Pick <b>Cut</b>, place the plane and choose pins or a dovetail to join the halves. <a href="/cut-stl/">More about cutting</a>.</p></div></section>
+<section id="supports"><div class="text"><h2>Add supports</h2><p>Turn on <b>Generate supports</b> in the <b>Print</b> settings, and they go wherever the model leans too far. To choose the spots yourself, pick <b>Paint</b>, then <b>Supports</b>. <b>Add</b> puts support under what you paint, <b>Block</b> keeps it away. Turn the model to see it from below; yellow surfaces lean far enough to need some.</p></div><img src="/pages/supports.webp" width="1200" height="740" alt="Green support paint under an overhang" loading="lazy"></section>
+<section id="color"><div class="text"><h2>Print in several colors</h2><p>Each filament slot has a color under <b>Filament</b>. Click a piece and tap T0 to T3 to give it one. To color part of a surface, pick <b>Paint</b>, then <b>Filaments</b>. <b>Fill</b> colors up to the next edge, and <b>Brush</b> paints freely.</p></div></section>
+<section id="seam"><div class="text"><h2>Hide the seam</h2><p>Every layer starts somewhere and leaves a small mark. Pick <b>Paint</b>, then <b>Seam</b>, and draw a line up the wall where nobody looks. On round models, also try <b>Soft seam</b> in the <b>Print</b> settings.</p></div></section>
+<section id="lift"><div class="text"><h2>When corners lift off the bed</h2><p>In the <b>Print</b> settings, under <b>Bed adhesion</b>, choose <b>Brim ears</b>. They hold down the corners and come off easily. For small or tall parts, use a full <b>Brim</b>.</p></div></section>
+<section id="tune"><div class="text"><h2>Tune your printer</h2><p>Under <b>Shapes</b> there are a temperature tower, flow tiles and a retraction test. Slice and print one. Then click it on the plate and tap the number that looks best, and it becomes your setting. Start with the temperature tower.</p></div></section>
+<section id="zones"><div class="text"><h2>Other settings for a piece or a height</h2><p>Click a model. <b>Print settings</b> changes infill, walls and more for just that model or piece. <b>Settings by height</b> does it between two heights, such as solid infill for the bottom 5 mm.</p></div></section>
+<section id="plates"><div class="text"><h2>Work with several plates</h2><p>In the plate panel, open the three dots and choose <b>New plate</b>, or move what you picked to another one. Each plate is sliced on its own, and <b>Save project</b> keeps them all.</p></div></section>
+<section id="send"><div class="text"><h2>Send it to the printer</h2><p>After slicing, press <b>Send to printer</b>. It works in Chrome or Edge on a computer or an Android phone in the same network, with newer Creality printers, Klipper and OctoPrint. The browser asks once if it may look for devices; press Allow. iPhones do not let websites do this, so there you get the file to share instead.</p></div></section>
+<section id="phone"><div class="text"><h2>Use it like an app</h2><p>On an iPhone, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. In Chrome or Edge, the browser menu can install it. It then opens without internet, too.</p></div></section>
+<section id="slow"><div class="text"><h2>If a model is slow</h2><p>Click it and use <b>Make it lighter</b>. That takes out triangles that hardly matter. Very large models work better on a computer than on a phone.</p></div></section>
+<section id="trouble"><div class="text"><h2>If something goes wrong</h2><p>Press <b>Back</b> first. If that does not help, <a href="/#report">report the problem</a>. The form fills in your browser and settings for you, and you can read everything before it is sent. You can also write to <a href="mailto:support@apexslice.com">support@apexslice.com</a>.</p></div></section>
+<h2>More you can do</h2><ul class="more"><li><a href="/hollow-out-stl/">Hollow out an STL</a><span>Even walls, drain holes and plugs</span></li><li><a href="/add-text-to-stl/">Add text to an STL</a><span>Raised, engraved or flush, on flat and curved surfaces</span></li><li><a href="/edit-stl/">Edit an STL</a><span>Push and pull faces, round edges, resize holes</span></li><li><a href="/cut-stl/">Cut an STL in parts</a><span>For small beds, with pins or dovetails</span></li><li><a href="/step-to-stl/">STEP to STL</a><span>Open CAD files and save them for printing</span></li><li><a href="/online-slicer/">Online slicer</a><span>From a model to G-code in the browser</span></li></ul>
+</main>
+<footer><div><a href="/">ApexSlice</a><a href="/help/">Help</a><a href="/#report">Report a problem</a><a href="mailto:support@apexslice.com">support@apexslice.com</a></div></footer>
+</body>
+</html>

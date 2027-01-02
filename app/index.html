@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <title>ApexSlice: 3D printing slicer in your browser</title>
-    <meta name="description" content="Free 3D printing slicer and model editor. Import STL and 3MF, push and pull faces, add text, paint colors, then slice and export G-code. Nothing to install, and your files stay on your device." />
+    <meta name="description" content="Free 3D printing slicer and model editor. Import STL, 3MF and STEP, push and pull faces, add text, paint colors, then slice and export G-code. Nothing to install, and your files stay on your device." />
     <link rel="canonical" href="https://apexslice.com/" />
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -20,12 +20,14 @@
     <meta property="og:image:alt" content="The ApexSlice logo: the word APEX in blue 3D letters with a slice cut through it" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://apexslice.com/preview.png?v=2" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"ApexSlice","url":"https://apexslice.com/","applicationCategory":"DesignApplication","operatingSystem":"Any","browserRequirements":"Requires WebGL 2","description":"Free 3D printing slicer and STL editor that runs in the browser.","image":"https://apexslice.com/preview.png","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
     <meta name="claude:search" content="ApexSlice is a 3D printing slicer that runs in the browser. Drop in an STL, OBJ or 3MF or start from a simple shape, push and pull faces, round edges, lengthen, cut, add holes and text, paint it, choose walls, infill and supports, then slice and scrub through the colour-coded toolpaths layer by layer and export Klipper or Marlin G-code. Dark CAD-style workspace with a 3D viewport, similar to OrcaSlicer, Bambu Studio or Simplify3D." />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#141416" />
   </head>
   <body>
+    <noscript><p style="font:500 16px/1.5 system-ui,sans-serif;color:#ededf2;padding:24px;max-width:560px">ApexSlice is a free 3D printing slicer and STL editor that runs in your browser. It needs JavaScript. <a style="color:#22e6ff" href="https://apexslice.com/help/">Read what it can do and how it works</a>.</p></noscript>
     <div id="root"><p style="font:500 16px system-ui,sans-serif;color:#a2a2ad;padding:24px">Starting ApexSlice…</p></div>
     <script>
       // If the app itself never runs, say why instead of showing "Starting" for ever.

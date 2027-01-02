@@ -1,9 +1,10 @@
 /** Right-hand parameter panel: presets on top, then sections generated from schema.ts. */
-import { ChevronDown, ChevronRight, Download, Info, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Download, Info, MessageSquareWarning, MoreHorizontal, PanelRightClose, RotateCcw, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { deletePreset, exportProfile, importFiles, savePreset } from '../app/actions';
 import { fitSlots, get, patchFilament, patchPrinter, patchProcess, set, useApp } from '../app/store';
 import { FILAMENTS, Filament, Printer, PRINTERS, Process, PROCESSES } from '../engine/settings';
+import { HELP } from '../app/report';
 import { BRAND_NAMES } from '../engine/brands';
 import { MAKERS } from '../engine/printers';
 import { Button, cx, IconButton, Menu, MenuItem, NumberField, Segmented, Select, Swatch, Toggle } from './bits';
@@ -33,7 +34,13 @@ export function Sidebar({ phone, about }: { phone?: boolean; about?: () => void 
         {tab === 'process' && <ProcessForm q={q} basic={basic} />}
         {tab === 'filament' && <FilamentForm q={q} basic={basic} />}
         {tab === 'printer' && <PrinterForm q={q} basic={basic} />}
-        {about && <button type="button" onClick={about} className="mx-3 mt-4 flex h-11 items-center gap-2 rounded-md px-2 text-dim hover:bg-raise hover:text-ink"><Info size={17} />About ApexSlice</button>}
+        {about && (
+          <div className="mx-3 mt-4 border-t border-line pt-3 [&>*]:flex [&>*]:h-11 [&>*]:w-full [&>*]:items-center [&>*]:gap-2 [&>*]:rounded-md [&>*]:px-2 [&>*]:text-dim hover:[&>*]:bg-raise hover:[&>*]:text-ink">
+            <a href={HELP} target="_blank" rel="noopener"><BookOpen size={17} />How to use it</a>
+            <button type="button" onClick={() => set({ sidebar: false, reporting: '' })}><MessageSquareWarning size={17} />Report a problem</button>
+            <button type="button" onClick={about}><Info size={17} />About ApexSlice</button>
+          </div>
+        )}
       </div>
     </aside>
   );

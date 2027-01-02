@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, PanelRightOpen, Save, Send as Plane, Shapes, SlidersHorizontal, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Download, FileInput, FolderOpen, Home, Info, Layers2, Loader2, MessageSquareWarning, PanelRightOpen, Save, Send as Plane, Shapes, SlidersHorizontal, X } from 'lucide-react';
 import { marksOf } from '../app/marks';
 import { bodyOf, commitPart } from '../app/model';
 import { openSend, SendDialog } from './Send';
@@ -6,6 +6,8 @@ import { createElement, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { addSample, addTest, autoArrange, cloneSelected, exportGcode, exportModel, gcodeName, importFiles, removeSelected } from '../app/actions';
 import { BASICS } from '../app/basics';
+import { HELP } from '../app/report';
+import { ReportDialog } from './Report';
 import { PlateRow } from './Extra';
 import { addBasic } from '../app/combine';
 import { cancelSlice, slice } from '../app/slicer';
@@ -33,13 +35,13 @@ function useSize(): { phone: boolean; wide: boolean } {
 
 export function App() {
   const { phone, wide } = useSize();
-  const sidebar = useApp((s) => s.sidebar), sending = useApp((s) => s.sending), mode = useApp((s) => s.mode);
+  const sidebar = useApp((s) => s.sidebar), sending = useApp((s) => s.sending), reporting = useApp((s) => s.reporting), mode = useApp((s) => s.mode);
   const stage = useRef<Stage | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const coarse = matchMedia('(pointer: coarse)').matches;
   const any = useRef<HTMLInputElement>(null), open = (): void => picker.current?.click(), openAny = (): void => any.current?.click();
-  const [intro, setIntro] = useState<'first' | 'about' | null>(() => (isNew() ? 'first' : null)), fromIntro = useRef(false);
+  const [intro, setIntro] = useState<'first' | 'about' | null>(() => (isNew() && location.hash !== '#report' ? 'first' : null)), fromIntro = useRef(false);
   /** A model picked in the introduction takes the place of the untouched sample boat. */
   const take = (files: Iterable<File>): void => {
     const s = get();
@@ -48,6 +50,7 @@ export function App() {
     void importFiles(files);
   };
   useShortcuts(stage);
+  useEffect(() => { if (location.hash === '#report') { history.replaceState(null, '', location.pathname); set({ reporting: '' }); } }, []);
 
   useEffect(() => { // files may be dropped anywhere
     let depth = 0;
@@ -70,6 +73,7 @@ export function App() {
           <InlineTextEditor phone={phone} />
           {over && <div className="pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-lg border-2 border-dashed border-cyan bg-coal/75"><p className="text-center text-[20px] font-semibold">Drop to import<span className="block text-[14px] font-normal text-dim">STL, 3MF or STEP, several at once is fine</span></p></div>}
           {sending && <SendDialog />}
+          {reporting !== null && <ReportDialog about={reporting} />}
           <Toasts phone={phone} />
         </main>
         {sidebar && wide && <div className="w-[348px] shrink-0"><Sidebar /></div>}
@@ -134,8 +138,18 @@ function TopBar({ phone, open, openAny, about }: { phone: boolean; open: () => v
       <span className="flex-1" />
       {!phone && <Segmented className="w-[196px]" value={mode} onChange={(m) => switchMode(m)} options={[['prepare', 'Prepare'], ['preview', 'Preview', result ? undefined : 'Slice first to see toolpaths']]} />}
       <span className="flex-1" />
-      <button type="button" title={`${printer.name}. Click to change the printer.`} onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 min-w-0 max-w-[260px] shrink truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink lg:block">{printer.name}</button>
-      {!phone && <IconButton icon={<Info size={18} />} label="About ApexSlice" onClick={about} />}
+      <button type="button" title={`${printer.name}. Click to change the printer.`} onClick={() => set({ sidebar: true, tab: 'printer' })} className="hidden h-8 min-w-0 max-w-[260px] shrink truncate rounded-md px-2 text-dim hover:bg-raise hover:text-ink min-[1320px]:block">{printer.name}</button>
+      {!phone && (
+        <Menu align="right" width={232} trigger={(o, t) => <IconButton icon={<CircleHelp size={18} />} label="Help" on={o} onClick={t} />}>
+          {(close) => (
+            <>
+              <MenuItem icon={<BookOpen size={15} />} note="Short how-tos with pictures" onClick={() => { close(); window.open(HELP, '_blank', 'noopener'); }}>How to use it</MenuItem>
+              <MenuItem icon={<MessageSquareWarning size={15} />} note="Write to support" onClick={() => { close(); set({ reporting: '' }); }}>Report a problem</MenuItem>
+              <MenuItem icon={<Info size={15} />} onClick={() => { close(); about(); }}>About ApexSlice</MenuItem>
+            </>
+          )}
+        </Menu>
+      )}
       {/* Supplied by claude.ai when hosted there; plain unknown elements anywhere else. */}
       {(phone ? ['claude-comment', 'claude-share'] : ['claude-people', 'claude-comment', 'claude-share']).map((t) => createElement(t, { key: t, class: 'shrink-0', style: { '--claude-color': '#a6a6b2', '--claude-background': 'transparent', '--claude-height': phone ? '36px' : '32px', '--claude-radius': '6px', '--claude-font-family': 'Barlow, sans-serif' } }))}
       {phone && <BackForward />}
@@ -376,7 +390,7 @@ function Toasts({ phone }: { phone: boolean }) {
       {list.map((t) => (
         <div key={t.id} className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line2 bg-raise px-3 py-2.5 shadow-xl shadow-black/50">
           <span aria-hidden className="mt-[5px] size-2 shrink-0 rounded-full" style={{ background: { info: '#22e6ff', good: '#39ff88', warn: '#ffd257', bad: '#ff5a67' }[t.kind] }} />
-          <p className="min-w-0 flex-1 leading-snug">{t.text}</p>
+          <p className="min-w-0 flex-1 leading-snug">{t.text}{t.kind === 'bad' && <button type="button" onClick={() => set((s) => ({ reporting: t.text, toasts: s.toasts.filter((x) => x.id !== t.id) }))} className="mt-1 block text-[13px] text-dim underline underline-offset-2 hover:text-ink pointer-coarse:py-1.5">Report this</button>}</p>
           <button type="button" aria-label="Dismiss" onClick={() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== t.id) }))} className="text-faint hover:text-ink"><X size={15} /></button>
         </div>
       ))}

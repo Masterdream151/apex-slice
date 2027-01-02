@@ -224,3 +224,7 @@ React, three.js, three-mesh-bvh, zustand, fflate, Tailwind CSS and Vite (MIT); l
 ## Several threads
 
 Laying walls, finding top and bottom surfaces and drawing sparse infill are shared among the processor's cores (`src/engine/share.ts`, `pool.ts`). `test/share.ts` checks that the G-code is byte for byte the same as with one thread.
+
+## Help and search pages
+
+`app/scripts/pages.mjs` writes the help page, the pages about single jobs, `sitemap.xml` and `robots.txt`; `npm run site` runs it. Their styles and screenshots are in `app/public/pages/`. **Report a problem** (`src/app/report.ts`) fills in an email; nothing is sent by the site itself.

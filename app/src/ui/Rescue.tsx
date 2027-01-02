@@ -2,6 +2,7 @@
 import { Component, type ReactNode } from 'react';
 import { forgetPlate } from '../app/session';
 import { cancelText } from '../app/text';
+import { details, mailLink, SUPPORT } from '../app/report';
 import { get, set } from '../app/store';
 
 export class Rescue extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -17,7 +18,7 @@ export class Rescue extends Component<{ children: ReactNode }, { error: Error | 
   render(): ReactNode {
     const { error } = this.state;
     if (!error) return this.props.children;
-    const mail = `mailto:support@apexslice.com?subject=${encodeURIComponent('ApexSlice stopped')}&body=${encodeURIComponent(`What I was doing:\n\n\nError: ${error.message}\n${navigator.userAgent}`)}`;
+    const mail = (() => { try { return mailLink('', details(error.message)); } catch { return `mailto:${SUPPORT}`; } })();
     return (
       <div role="alert" className="grid h-dvh place-items-center overflow-y-auto bg-coal p-6">
         <div className="w-full max-w-[400px]">

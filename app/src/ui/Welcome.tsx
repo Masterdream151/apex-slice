@@ -3,6 +3,7 @@ import { Download, FileInput, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Button, IconButton } from './bits';
 import { install, onSite, useInstall } from '../app/install';
+import { HELP } from '../app/report';
 import { Logo } from './Logo';
 
 const KEY = 'apexslice.welcomed';
@@ -49,8 +50,8 @@ export function Welcome({ first, close, pick }: { first: boolean; close: () => v
         </section>
 
         <section className="mt-7">
-          <h3 className="text-[19px] font-semibold">Contact</h3>
-          <p className="mt-2 text-[16px] leading-relaxed text-dim">Found a bug or have an idea? Email <a href="mailto:support@apexslice.com" className="text-cyan underline underline-offset-2 hover:brightness-110">support@apexslice.com</a>.</p>
+          <h3 className="text-[19px] font-semibold">Help and contact</h3>
+          <p className="mt-2 text-[16px] leading-relaxed text-dim"><a href={HELP} target="_blank" rel="noopener" className="text-cyan underline underline-offset-2 hover:brightness-110">Read the how-tos</a>. Found a bug or have an idea? Email <a href="mailto:support@apexslice.com" className="text-cyan underline underline-offset-2 hover:brightness-110">support@apexslice.com</a>.</p>
         </section>
       </div>
     </dialog>
